@@ -53,7 +53,22 @@ function stripHtml(html) {
 
 const REQUEST_TIMEOUT_MS = 20000;
 
-async function fetchJson(url, options = {}, retriesLeft = 2, retryable403 = false) {
+// Rate-limit windows (e.g. Netflix/Eightfold, which sends no Retry-After)
+// last far longer than a normal transient blip, so 429s get their own,
+// larger retry budget with exponential backoff: 5s, 10s, 20s, 40s.
+const RATE_LIMIT_RETRIES = 4;
+const RATE_LIMIT_BASE_DELAY_MS = 5000;
+const MAX_RETRY_AFTER_MS = 60000;
+
+function rateLimitDelayMs(res, rateLimitRetriesLeft) {
+  const retryAfter = Number(res.headers.get('retry-after'));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) {
+    return Math.min(retryAfter * 1000, MAX_RETRY_AFTER_MS);
+  }
+  return RATE_LIMIT_BASE_DELAY_MS * 2 ** (RATE_LIMIT_RETRIES - rateLimitRetriesLeft);
+}
+
+async function fetchJson(url, options = {}, retriesLeft = 2, retryable403 = false, rateLimitRetriesLeft = RATE_LIMIT_RETRIES) {
   let res;
   try {
     res = await fetch(url, {
@@ -70,9 +85,13 @@ async function fetchJson(url, options = {}, retriesLeft = 2, retryable403 = fals
     // treat a timeout the same as a retryable transient failure.
     if (retriesLeft > 0 && err.name === 'TimeoutError') {
       await sleep(1500 * (3 - retriesLeft));
-      return fetchJson(url, options, retriesLeft - 1, retryable403);
+      return fetchJson(url, options, retriesLeft - 1, retryable403, rateLimitRetriesLeft);
     }
     throw err;
+  }
+  if (res.status === 429 && rateLimitRetriesLeft > 0) {
+    await sleep(rateLimitDelayMs(res, rateLimitRetriesLeft));
+    return fetchJson(url, options, retriesLeft, retryable403, rateLimitRetriesLeft - 1);
   }
   if (!res.ok) {
     // Transient errors (rate limiting, momentary server hiccups) get a
@@ -80,11 +99,12 @@ async function fetchJson(url, options = {}, retriesLeft = 2, retryable403 = fals
     // 403 is only treated as transient for platforms known to use it as a
     // soft rate-limit (e.g. Darwinbox) - elsewhere a 403 usually means
     // genuinely gated access and retrying is pointless.
-    const isTransient = res.status === 429 || res.status >= 500 || (retryable403 && res.status === 403);
+    // (429s are handled above with their own budget.)
+    const isTransient = res.status >= 500 || (retryable403 && res.status === 403);
     if (retriesLeft > 0 && isTransient) {
       const baseDelay = retryable403 && res.status === 403 ? 6000 : 1500;
       await sleep(baseDelay * (3 - retriesLeft));
-      return fetchJson(url, options, retriesLeft - 1, retryable403);
+      return fetchJson(url, options, retriesLeft - 1, retryable403, rateLimitRetriesLeft);
     }
     throw new Error(`${url} -> HTTP ${res.status}`);
   }
@@ -429,6 +449,10 @@ async function fetchEightfoldJobDetail(company, jobId) {
   return classified;
 }
 
+// Netflix's Eightfold instance tolerated sustained requests at ~2s spacing
+// in testing but 429ed at 800ms.
+const EIGHTFOLD_DELAY_MS = 1500;
+
 export async function fetchEightfold(company) {
   const jobs = [];
   let start = 0;
@@ -440,8 +464,9 @@ export async function fetchEightfold(company) {
     jobs.push(...batch);
     start += 10;
     if (batch.length < 10 || jobs.length >= (data.count || 0)) break;
-    // Eightfold rate-limits rapid pagination; back off more generously here.
-    await sleep(800);
+    // Eightfold rate-limits rapid pagination (Netflix 429s after ~25 requests
+    // at 800ms spacing); back off more generously here.
+    await sleep(EIGHTFOLD_DELAY_MS);
   }
 
   const results = jobs.map((job) => ({
@@ -472,7 +497,7 @@ export async function fetchEightfold(company) {
         }
       })
     );
-    if (i + DETAIL_CONCURRENCY < indiaResults.length) await sleep(800);
+    if (i + DETAIL_CONCURRENCY < indiaResults.length) await sleep(EIGHTFOLD_DELAY_MS);
   }
 
   return results;
