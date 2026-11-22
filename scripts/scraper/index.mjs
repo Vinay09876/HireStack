@@ -1,10 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
-import { readFileSync } from 'fs';
+import { appendFileSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import dotenv from 'dotenv';
 import { PLATFORM_ADAPTERS } from './platforms.mjs';
-import { ScrapeError, fetchCompanyJobs, prepareJobs } from './scrape-core.mjs';
+import { ScrapeError, evaluateRun, fetchCompanyJobs, prepareJobs } from './scrape-core.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: join(__dirname, '.env') });
@@ -82,42 +82,107 @@ async function deactivateRemovedCompanies(configuredIds) {
   return data || [];
 }
 
+// Scrapes one company end to end and returns its summary row. Never throws:
+// every failure becomes a row with status 'error' and a kind (see
+// ScrapeError), and a failed company's existing jobs are left untouched.
+async function scrapeCompany(company, runStartedAt) {
+  const base = { company: company.name, knownFailing: !!company.knownFailing };
+  const adapter = PLATFORM_ADAPTERS[company.platform];
+  if (!adapter) {
+    const message = `no adapter for platform "${company.platform}"`;
+    console.error(`${company.name}: FAILED (config) - ${message}`);
+    return { ...base, status: 'error', kind: 'config', error: message };
+  }
+
+  try {
+    await upsertCompany(company);
+
+    const rawJobs = await fetchCompanyJobs(adapter, company);
+    const { jobs: normalized } = prepareJobs(company, rawJobs, runStartedAt);
+
+    await upsertJobs(normalized);
+
+    if (normalized.length === 0) {
+      // Zero India jobs is far more often a transient/upstream glitch than
+      // a company genuinely closing every role, so don't wipe its listings.
+      console.warn(`${company.name}: 0 India-based jobs returned; skipping deactivation of its existing jobs`);
+    } else {
+      await deactivateMissingJobs(company.id, runStartedAt);
+    }
+
+    console.log(`${company.name}: ${rawJobs.length} total, ${normalized.length} India-based`);
+    return { ...base, total: rawJobs.length, india: normalized.length, status: 'ok' };
+  } catch (err) {
+    const kind = err instanceof ScrapeError ? err.kind : 'db';
+    console.error(`${company.name}: FAILED (${kind}) - ${err.message}`);
+    return { ...base, status: 'error', kind, error: err.message };
+  }
+}
+
+// Companies that failed to fetch get one more attempt at the end of the run.
+// Rate limits (the usual cause) are time windows, so by then - after every
+// other company plus this cooldown - they've normally reset.
+const RETRY_COOLDOWN_MS = 120000;
+
+function isRetryable(row) {
+  return row.status === 'error' && row.kind === 'fetch' && !row.knownFailing;
+}
+
+// GitHub Actions annotations show up on the run page, so skipped companies
+// stay visible even though they no longer fail the run.
+function annotate(level, title, message) {
+  if (!process.env.GITHUB_ACTIONS) return;
+  const esc = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  console.log(`::${level} title=${esc(title).replace(/:/g, '%3A').replace(/,/g, '%2C')}::${esc(message)}`);
+}
+
+function writeStepSummary(summary, verdict) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (!file) return;
+  const ok = summary.filter((s) => s.status === 'ok');
+  const lines = [
+    `## Scrape ${verdict.ok ? 'succeeded' : 'FAILED'}`,
+    '',
+    `- ${ok.length} companies scraped, ${ok.reduce((n, s) => n + (s.india || 0), 0)} India jobs upserted`,
+    `- ${verdict.fetchFailures.length} companies skipped (couldn't be fetched; their existing jobs were kept)`,
+    '',
+  ];
+  if (!verdict.ok) {
+    lines.push('### Why the run failed', '', ...verdict.reasons.map((r) => `- ${r}`), '');
+  }
+  if (verdict.fetchFailures.length > 0) {
+    lines.push('### Skipped companies', '', '| Company | Known failing | Retried | Error |', '|---|---|---|---|');
+    for (const s of verdict.fetchFailures) {
+      lines.push(`| ${s.company} | ${s.knownFailing ? 'yes' : ''} | ${s.retried ? 'yes' : ''} | ${String(s.error).replace(/\|/g, '\\|')} |`);
+    }
+    lines.push('');
+  }
+  try {
+    appendFileSync(file, lines.join('\n') + '\n');
+  } catch (err) {
+    console.warn(`Could not write GitHub step summary: ${err.message}`);
+  }
+}
+
 async function run() {
   // One timestamp for the whole run, stamped onto every job seen in it.
   const runStartedAt = new Date().toISOString();
   const summary = [];
 
   for (const company of companies) {
-    const adapter = PLATFORM_ADAPTERS[company.platform];
-    if (!adapter) {
-      const message = `no adapter for platform "${company.platform}"`;
-      summary.push({ company: company.name, status: 'error', kind: 'config', knownFailing: !!company.knownFailing, error: message });
-      console.error(`${company.name}: FAILED (config) - ${message}`);
-      continue;
-    }
+    summary.push(await scrapeCompany(company, runStartedAt));
+  }
 
-    try {
-      await upsertCompany(company);
-
-      const rawJobs = await fetchCompanyJobs(adapter, company);
-      const { jobs: normalized } = prepareJobs(company, rawJobs, runStartedAt);
-
-      await upsertJobs(normalized);
-
-      if (normalized.length === 0) {
-        // Zero India jobs is far more often a transient/upstream glitch than
-        // a company genuinely closing every role, so don't wipe its listings.
-        console.warn(`${company.name}: 0 India-based jobs returned; skipping deactivation of its existing jobs`);
-      } else {
-        await deactivateMissingJobs(company.id, runStartedAt);
-      }
-
-      summary.push({ company: company.name, total: rawJobs.length, india: normalized.length, status: 'ok' });
-      console.log(`${company.name}: ${rawJobs.length} total, ${normalized.length} India-based`);
-    } catch (err) {
-      const kind = err instanceof ScrapeError ? err.kind : 'db';
-      summary.push({ company: company.name, status: 'error', kind, knownFailing: !!company.knownFailing, error: err.message });
-      console.error(`${company.name}: FAILED (${kind}) - ${err.message}`);
+  const retryIndexes = summary.map((row, i) => (isRetryable(row) ? i : -1)).filter((i) => i >= 0);
+  if (retryIndexes.length > 0) {
+    console.log(
+      `\nRetrying ${retryIndexes.length} failed compan${retryIndexes.length === 1 ? 'y' : 'ies'} ` +
+        `after a ${RETRY_COOLDOWN_MS / 1000}s cooldown: ${retryIndexes.map((i) => summary[i].company).join(', ')}`
+    );
+    await new Promise((resolve) => setTimeout(resolve, RETRY_COOLDOWN_MS));
+    for (const i of retryIndexes) {
+      const row = await scrapeCompany(companies[i], runStartedAt);
+      summary[i] = { ...row, retried: true };
     }
   }
 
@@ -131,28 +196,34 @@ async function run() {
     }
   } catch (err) {
     const kind = err instanceof ScrapeError ? err.kind : 'db';
-    summary.push({ company: '(removed companies cleanup)', status: 'error', kind, knownFailing: false, error: err.message });
+    summary.push({ company: '(removed companies cleanup)', global: true, status: 'error', kind, knownFailing: false, error: err.message });
     console.error(`Removed-companies cleanup: FAILED (${kind}) - ${err.message}`);
   }
 
   console.log('\n=== Scrape summary ===');
-  console.table(summary);
+  console.table(summary.map(({ global, ...row }) => row));
 
-  const failures = summary.filter((s) => s.status === 'error');
-  const excused = failures.filter((s) => s.kind === 'fetch' && s.knownFailing);
-  const blocking = failures.filter((s) => !excused.includes(s));
+  const verdict = evaluateRun(summary);
 
-  if (excused.length > 0) {
+  if (verdict.fetchFailures.length > 0) {
     console.warn(
-      `\n${excused.length} known-failing compan${excused.length === 1 ? 'y' : 'ies'} failed to fetch (not failing the run): ` +
-        excused.map((s) => s.company).join(', ')
+      `\n${verdict.fetchFailures.length} compan${verdict.fetchFailures.length === 1 ? 'y' : 'ies'} skipped ` +
+        `(couldn't be fetched; existing jobs kept, not failing the run):`
     );
+    for (const s of verdict.fetchFailures) {
+      console.warn(`  - ${s.company}${s.knownFailing ? ' (known failing)' : ''}: ${s.error}`);
+      annotate(s.knownFailing ? 'notice' : 'warning', `Skipped ${s.company}`, s.error);
+    }
   }
-  if (blocking.length > 0) {
-    console.error(`\n${blocking.length} failure(s) this run:`);
-    for (const s of blocking) console.error(`  - ${s.company} [${s.kind}]: ${s.error}`);
+  if (!verdict.ok) {
+    console.error(`\nRun failed:`);
+    for (const reason of verdict.reasons) {
+      console.error(`  - ${reason}`);
+      annotate('error', 'Scrape failed', reason);
+    }
   }
-  return blocking.length === 0;
+  writeStepSummary(summary, verdict);
+  return verdict.ok;
 }
 
 run()

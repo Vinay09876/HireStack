@@ -6,9 +6,17 @@ on:
     - cron: '0 3,15 * * *'
   workflow_dispatch: {}
 
+# Never let a manual run overlap a scheduled one: two scrapers at once would
+# double the request rate against every careers site (and their rate limits).
+concurrency:
+  group: scrape-jobs
+  cancel-in-progress: false
+
 jobs:
   scrape:
     runs-on: ubuntu-latest
+    # A normal run takes ~20-45 min; this only stops a truly stuck run.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 

@@ -5,7 +5,24 @@
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+import { currentSignal, noteDetailFailure, shouldSkipDetails, throwIfAborted } from './run-context.mjs';
+
+// Rejects early if the company's fetch is cancelled (see run-context.mjs), so
+// a timed-out adapter's pagination/backoff loops stop instead of running on.
+const sleep = (ms) =>
+  new Promise((resolve, reject) => {
+    const signal = currentSignal();
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 
 // Strips HTML tags/entities down to plain text for storing as a job
 // description - good enough for a job board card/detail view, not meant to
@@ -53,6 +70,45 @@ function stripHtml(html) {
 
 const REQUEST_TIMEOUT_MS = 20000;
 
+// Combines the per-request timeout with the company's cancellation signal
+// (see run-context.mjs), so a company that blows its time budget stops
+// sending requests instead of carrying on in the background.
+function requestSignal() {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const companySignal = currentSignal();
+  return companySignal ? AbortSignal.any([companySignal, timeout]) : timeout;
+}
+
+// Some ATS vendors rate-limit per source IP across ALL of their customers'
+// career sites, not per company - Workday does this, so scraping Visa then
+// Mastercard then Intel back to back hits one shared limit. GitHub Actions
+// runners share IPs with plenty of other scrapers, which makes them far
+// quicker to trip than a residential IP. Requests to such a vendor are
+// spaced out globally (across companies and concurrent detail fetches), and
+// a 429 from any of its hosts pauses the whole vendor, not just one request.
+const HOST_GROUPS = [{ name: 'workday', matches: (host) => host.endsWith('.myworkdayjobs.com'), minGapMs: 1000 }];
+const nextSlotByGroup = new Map();
+
+function hostGroupFor(url) {
+  const host = new URL(url).hostname;
+  return HOST_GROUPS.find((g) => g.matches(host)) || null;
+}
+
+async function waitForHostSlot(url) {
+  const group = hostGroupFor(url);
+  if (!group) return;
+  const now = Date.now();
+  const slot = Math.max(now, nextSlotByGroup.get(group.name) || 0);
+  nextSlotByGroup.set(group.name, slot + group.minGapMs);
+  if (slot > now) await sleep(slot - now);
+}
+
+function pauseHostGroup(url, ms) {
+  const group = hostGroupFor(url);
+  if (!group) return;
+  nextSlotByGroup.set(group.name, Math.max(nextSlotByGroup.get(group.name) || 0, Date.now() + ms));
+}
+
 // Rate-limit windows (e.g. Netflix/Eightfold, which sends no Retry-After)
 // last far longer than a normal transient blip, so 429s get their own,
 // larger retry budget with exponential backoff: 5s, 10s, 20s, 40s.
@@ -60,15 +116,30 @@ const RATE_LIMIT_RETRIES = 4;
 const RATE_LIMIT_BASE_DELAY_MS = 5000;
 const MAX_RETRY_AFTER_MS = 60000;
 
-function rateLimitDelayMs(res, rateLimitRetriesLeft) {
+function rateLimitDelayMs(res, rateLimitAttempt) {
   const retryAfter = Number(res.headers.get('retry-after'));
   if (Number.isFinite(retryAfter) && retryAfter > 0) {
     return Math.min(retryAfter * 1000, MAX_RETRY_AFTER_MS);
   }
-  return RATE_LIMIT_BASE_DELAY_MS * 2 ** (RATE_LIMIT_RETRIES - rateLimitRetriesLeft);
+  return RATE_LIMIT_BASE_DELAY_MS * 2 ** rateLimitAttempt;
 }
 
-async function fetchJson(url, options = {}, retriesLeft = 2, retryable403 = false, rateLimitRetriesLeft = RATE_LIMIT_RETRIES) {
+function httpError(url, status) {
+  const err = new Error(`${url} -> HTTP ${status}`);
+  err.status = status;
+  return err;
+}
+
+async function fetchJson(
+  url,
+  options = {},
+  retriesLeft = 2,
+  retryable403 = false,
+  rateLimitRetriesLeft = RATE_LIMIT_RETRIES,
+  rateLimitAttempt = 0
+) {
+  throwIfAborted();
+  await waitForHostSlot(url);
   let res;
   try {
     res = await fetch(url, {
@@ -78,38 +149,52 @@ async function fetchJson(url, options = {}, retriesLeft = 2, retryable403 = fals
         Accept: 'application/json',
         ...(options.headers || {}),
       },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: requestSignal(),
     });
   } catch (err) {
     // A hung/unresponsive server must never stall the whole scraper run -
-    // treat a timeout the same as a retryable transient failure.
-    if (retriesLeft > 0 && err.name === 'TimeoutError') {
+    // treat a timeout the same as a retryable transient failure. Network-level
+    // failures (connection reset, DNS blip: undici's TypeError "fetch failed")
+    // are just as transient. A cancelled company fetch is neither, so it isn't
+    // retried.
+    const isNetworkError = err.name === 'TypeError' && !currentSignal()?.aborted;
+    if (retriesLeft > 0 && (err.name === 'TimeoutError' || isNetworkError)) {
       await sleep(1500 * (3 - retriesLeft));
-      return fetchJson(url, options, retriesLeft - 1, retryable403, rateLimitRetriesLeft);
+      return fetchJson(url, options, retriesLeft - 1, retryable403, rateLimitRetriesLeft, rateLimitAttempt);
     }
     throw err;
   }
   if (res.status === 429 && rateLimitRetriesLeft > 0) {
-    await sleep(rateLimitDelayMs(res, rateLimitRetriesLeft));
-    return fetchJson(url, options, retriesLeft, retryable403, rateLimitRetriesLeft - 1);
+    const delay = rateLimitDelayMs(res, rateLimitAttempt);
+    pauseHostGroup(url, delay);
+    await sleep(delay);
+    return fetchJson(url, options, retriesLeft, retryable403, rateLimitRetriesLeft - 1, rateLimitAttempt + 1);
   }
   if (!res.ok) {
-    // Transient errors (rate limiting, momentary server hiccups) get a
-    // couple of backed-off retries before we give up on this request.
+    // Transient server hiccups get a couple of backed-off retries before we
+    // give up on this request (429s are handled above with their own budget).
     // 403 is only treated as transient for platforms known to use it as a
     // soft rate-limit (e.g. Darwinbox) - elsewhere a 403 usually means
     // genuinely gated access and retrying is pointless.
-    // (429s are handled above with their own budget.)
     const isTransient = res.status >= 500 || (retryable403 && res.status === 403);
     if (retriesLeft > 0 && isTransient) {
       const baseDelay = retryable403 && res.status === 403 ? 6000 : 1500;
       await sleep(baseDelay * (3 - retriesLeft));
-      return fetchJson(url, options, retriesLeft - 1, retryable403, rateLimitRetriesLeft);
+      return fetchJson(url, options, retriesLeft - 1, retryable403, rateLimitRetriesLeft, rateLimitAttempt);
     }
-    throw new Error(`${url} -> HTTP ${res.status}`);
+    throw httpError(url, res.status);
   }
   return res.json();
 }
+
+// Per-job detail requests only add descriptions - the job itself is already
+// known from the list. They get a much smaller retry budget so a throttled
+// source fails fast; adapters then stop fetching details for that company
+// (noteDetailFailure/shouldSkipDetails) and keep the list data.
+function fetchDetailJson(url, options = {}) {
+  return fetchJson(url, options, 1, false, 1);
+}
+
 // Small pause between paginated requests to the same host so we don't trip
 // rate limits (seen from Netflix/Eightfold and to be a considerate scraper).
 const PAGE_DELAY_MS = 300;
@@ -170,7 +255,7 @@ export async function fetchLever(company) {
 // paragraphs prefixed with a literal "■" bullet character (both handled by
 // extractTopLevelListItems).
 async function fetchSmartRecruitersJobDetail(companyId, jobId) {
-  const data = await fetchJson(`https://api.smartrecruiters.com/v1/companies/${companyId}/postings/${jobId}`);
+  const data = await fetchDetailJson(`https://api.smartrecruiters.com/v1/companies/${companyId}/postings/${jobId}`);
   const sections = data.jobAd?.sections || {};
   return {
     description: sections.jobDescription?.text || '',
@@ -208,6 +293,7 @@ export async function fetchSmartRecruiters(company) {
 
   const DETAIL_CONCURRENCY = 5;
   for (let i = 0; i < results.length; i += DETAIL_CONCURRENCY) {
+    if (shouldSkipDetails()) break;
     const batch = results.slice(i, i + DETAIL_CONCURRENCY);
     await Promise.all(
       batch.map(async (job) => {
@@ -216,6 +302,7 @@ export async function fetchSmartRecruiters(company) {
           job.description = stripHtml(detail.description) || undefined;
           job.requirements = detail.requirements;
         } catch (err) {
+          noteDetailFailure(err);
           console.warn(`  SmartRecruiters detail fetch failed for ${company.name} ${job.externalId}: ${err.message}`);
         }
       })
@@ -238,7 +325,7 @@ const WORKDAY_INDIA_HINTS = [
 async function fetchWorkdayJobDetail(company, externalPath) {
   // externalPath already starts with "/job/..." from the list response.
   const url = `https://${company.workdayHost}/wday/cxs/${company.platformId}/${company.workdaySite}${externalPath}`;
-  const data = await fetchJson(url);
+  const data = await fetchDetailJson(url);
   const info = data.jobPostingInfo || {};
   return stripHtml(info.jobDescription || '');
 }
@@ -276,6 +363,7 @@ export async function fetchWorkday(company) {
   const DETAIL_CONCURRENCY = 5;
   const descriptionByPath = new Map();
   for (let i = 0; i < india.length; i += DETAIL_CONCURRENCY) {
+    if (shouldSkipDetails()) break;
     const batch = india.slice(i, i + DETAIL_CONCURRENCY);
     const batchResults = await Promise.all(
       batch.map(async (job) => {
@@ -283,6 +371,7 @@ export async function fetchWorkday(company) {
         try {
           return [job.externalPath, await fetchWorkdayJobDetail(company, job.externalPath)];
         } catch (err) {
+          noteDetailFailure(err);
           console.warn(`  Workday detail fetch failed for ${company.name} ${job.externalPath}: ${err.message}`);
           return null;
         }
@@ -321,7 +410,7 @@ async function fetchOracleHcmJobDetail(company, jobId) {
   const url =
     `https://${company.platformId}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails` +
     `?onlyData=true&finder=${encodeURIComponent(finder)}`;
-  const data = await fetchJson(url);
+  const data = await fetchDetailJson(url);
   const detail = data.items?.[0];
   const raw = detail?.ExternalDescriptionStr;
   if (!raw) throw new Error(`no ExternalDescriptionStr for job ${jobId}`);
@@ -375,6 +464,7 @@ export async function fetchOracleHcm(company) {
   });
   const DETAIL_CONCURRENCY = 5;
   for (let i = 0; i < indiaResults.length; i += DETAIL_CONCURRENCY) {
+    if (shouldSkipDetails()) break;
     const batch = indiaResults.slice(i, i + DETAIL_CONCURRENCY);
     await Promise.all(
       batch.map(async (job) => {
@@ -385,6 +475,7 @@ export async function fetchOracleHcm(company) {
           job.requirements = detail.requirements;
           job.qualifications = detail.qualifications;
         } catch (err) {
+          noteDetailFailure(err);
           console.warn(`  Oracle HCM detail fetch failed for ${company.name} ${job.externalId}: ${err.message}`);
         }
       })
@@ -438,7 +529,7 @@ export async function fetchAmazonCustom() {
 // splitIntoSections/classification already handle.
 async function fetchEightfoldJobDetail(company, jobId) {
   const url = `https://${company.eightfoldHost}/api/apply/v2/jobs/${jobId}?domain=${company.eightfoldDomain}`;
-  const data = await fetchJson(url);
+  const data = await fetchDetailJson(url);
   const raw = data.job_description;
   if (!raw) throw new Error(`no job_description for job ${jobId}`);
   const sections = splitIntoSections(raw);
@@ -483,6 +574,7 @@ export async function fetchEightfold(company) {
   const indiaResults = results.filter((j) => WORKDAY_INDIA_HINTS.some((hint) => (j.location || '').toLowerCase().includes(hint)));
   const DETAIL_CONCURRENCY = 5;
   for (let i = 0; i < indiaResults.length; i += DETAIL_CONCURRENCY) {
+    if (shouldSkipDetails()) break;
     const batch = indiaResults.slice(i, i + DETAIL_CONCURRENCY);
     await Promise.all(
       batch.map(async (job) => {
@@ -493,6 +585,7 @@ export async function fetchEightfold(company) {
           job.requirements = detail.requirements;
           job.qualifications = detail.qualifications;
         } catch (err) {
+          noteDetailFailure(err);
           console.warn(`  Eightfold detail fetch failed for ${company.name} ${job.externalId}: ${err.message}`);
         }
       })
@@ -927,12 +1020,12 @@ function classifyPhenomSections(sections) {
 async function fetchPhenomJobDetail(applicationUrl) {
   const res = await fetch(applicationUrl, {
     headers: { 'User-Agent': USER_AGENT },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: requestSignal(),
   });
   // A malformed/expired job URL redirects to a generic error page but still
   // returns HTTP 200, so a missing description match must also be treated
   // as a failure - otherwise it silently persists as an empty description.
-  if (!res.ok) throw new Error(`${applicationUrl} -> HTTP ${res.status}`);
+  if (!res.ok) throw httpError(applicationUrl, res.status);
   const html = await res.text();
   const raw = extractPhenomDescription(html);
   if (!raw) throw new Error(`${applicationUrl} -> no description found (likely redirected to an error page)`);
@@ -1009,6 +1102,7 @@ export async function fetchPhenomJobStream(company) {
 
   const DETAIL_CONCURRENCY = 5;
   for (let i = 0; i < results.length; i += DETAIL_CONCURRENCY) {
+    if (shouldSkipDetails()) break;
     const batch = results.slice(i, i + DETAIL_CONCURRENCY);
     await Promise.all(
       batch.map(async (job) => {
@@ -1019,6 +1113,7 @@ export async function fetchPhenomJobStream(company) {
           job.requirements = detail.requirements;
           job.qualifications = detail.qualifications;
         } catch (err) {
+          noteDetailFailure(err);
           console.warn(`  Phenom detail fetch failed for ${company.name} ${job.applicationUrl}: ${err.message}`);
         }
       })

@@ -18,7 +18,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join, resolve } from 'path';
 import dotenv from 'dotenv';
 import { PLATFORM_ADAPTERS } from './platforms.mjs';
-import { ScrapeError, fetchCompanyJobs, prepareJobs } from './scrape-core.mjs';
+import { ScrapeError, evaluateRun, fetchCompanyJobs, prepareJobs } from './scrape-core.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -169,8 +169,11 @@ async function readRemovedCompanies(supabase, configuredIds) {
   return counts;
 }
 
+// Mirrors evaluateRun() in scrape-core.mjs: a single company failing to
+// fetch never fails a real run (it's skipped and keeps its jobs); only
+// db/config problems, or most companies failing at once, do.
 function isBlocking(companyReport, issue) {
-  return !(issue.kind === 'fetch' && companyReport.knownFailing);
+  return issue.kind !== 'fetch';
 }
 
 export async function dryRun({ supabase, companies, blockedRequests }) {
@@ -243,6 +246,17 @@ export async function dryRun({ supabase, companies, blockedRequests }) {
   if (blockedRequests.length > 0) {
     blocking.push({ company: '(dry run)', kind: 'bug', message: `blocked write attempt(s): ${blockedRequests.join('; ')}` });
   }
+  const verdict = evaluateRun(
+    report.companies.map((c) => ({
+      company: c.company,
+      knownFailing: c.knownFailing,
+      status: c.fetch === 'failed' ? 'error' : 'ok',
+      kind: c.fetch === 'failed' ? 'fetch' : undefined,
+    }))
+  );
+  if (verdict.systemic) {
+    blocking.push({ company: '(global)', kind: 'fetch', message: verdict.reasons[verdict.reasons.length - 1] });
+  }
   report.blockingIssues = blocking;
   report.blockedWriteAttempts = blockedRequests.slice();
   report.wouldRealRunPass = blocking.length === 0;
@@ -284,9 +298,12 @@ function printReport(report) {
     for (const w of warnings) console.warn(`  - ${w}`);
   }
 
-  const tolerated = report.companies.filter((c) => c.knownFailing && c.issues.some((i) => i.kind === 'fetch'));
+  const tolerated = report.companies.filter((c) => c.issues.some((i) => i.kind === 'fetch'));
   if (tolerated.length > 0) {
-    console.warn(`\nKnown-failing fetch failures (a real run tolerates these): ${tolerated.map((c) => c.company).join(', ')}`);
+    console.warn(
+      `\nFetch failures (a real run retries these once, then skips them and keeps their jobs): ` +
+        tolerated.map((c) => c.company).join(', ')
+    );
   }
 
   if (report.blockingIssues.length > 0) {

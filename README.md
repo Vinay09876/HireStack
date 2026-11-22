@@ -75,7 +75,7 @@ supabase/
 
 The scraper runs automatically on a schedule via GitHub Actions once the required repository secrets (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) are configured. The job-alerts workflow is manual-only (`workflow_dispatch`) while Job Alerts is disabled; it also needs `RESEND_API_KEY` and `SITE_URL`.
 
-The scraper exits non-zero (failing the Action) on any database error, crash, or company fetch failure — except fetch failures for companies marked `"knownFailing": true` in `companies.json`, which are logged but tolerated. Apply the SQL files in `supabase/migrations/` in numeric order before deploying changes that depend on them.
+**When the scrape fails vs. moves on.** Careers sites regularly throttle or block GitHub's shared runner IPs (Workday, Netflix, Urban Company and Flipkart all have), so a company that can't be fetched is *skipped*, not fatal: it gets one retry at the end of the run after a cooldown, and if it still fails its existing jobs are left untouched and the run carries on. Skipped companies appear as warnings on the Actions run page and in its step summary. The run only fails (exit 1) on a database or config error, a crash, or when more than half of the companies fail to fetch at once (a systemic problem). Companies marked `"knownFailing": true` in `companies.json` are not retried and are shown as notices instead of warnings. To stay under vendor-wide rate limits, Workday requests are spaced out across all Workday companies, and optional per-job description fetches are dropped for a company (keeping its job list) once they get rate-limited or run long. Apply the SQL files in `supabase/migrations/` in numeric order before deploying changes that depend on them.
 
 ## Known limitations
 
