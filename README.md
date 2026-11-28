@@ -86,4 +86,4 @@ The scraper runs automatically on a schedule via GitHub Actions once the require
 ## Author
 
 **Vinay Ippakayala**
-[Portfolio](https://ai-portfolio-psi-black.vercel.app) · [GitHub](https://github.com/Vinay09876) · [LinkedIn](https://www.linkedin.com/in/vinayippakayala)
+[Portfolio](https://portfolio.vinaycode.com) · [GitHub](https://github.com/Vinay09876) · [LinkedIn](https://www.linkedin.com/in/vinayippakayala)
