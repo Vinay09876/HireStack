@@ -2,7 +2,7 @@
 
 A job search platform that brings together tech job listings from 60+ top companies (Google, Microsoft, Amazon, Meta, Wipro, TCS, Infosys, and many more) into one place. Instead of visiting dozens of company career pages one by one, users search and browse everything here — and when they click "Apply Now", they're sent straight to that company's own official career page to actually apply. HireStack never collects applications itself.
 
-**Live site:** deployed on Vercel, connected to this repo's `main` branch.
+**Live site:** https://hirestack.vinaycode.com (deployed on Vercel from the `main` branch)
 
 ## What's built
 
@@ -82,3 +82,8 @@ The scraper runs automatically on a schedule via GitHub Actions once the require
 - A handful of companies (Samsung, Delhivery) fail to scrape due to platform-side access restrictions on their end, not a bug in this project.
 - Job Alerts email delivery needs a verified sending domain in Resend to reach real users beyond the developer's own test account — it's fully built but disabled in the UI until a domain is purchased and verified.
 - Most companies' job descriptions are real, scraped content; a small number of postings may still show a generic placeholder if the source company's own listing genuinely has no description text.
+
+## Author
+
+**Vinay Ippakayala**
+[Portfolio](https://ai-portfolio-psi-black.vercel.app) · [GitHub](https://github.com/Vinay09876) · [LinkedIn](https://www.linkedin.com/in/vinayippakayala)
