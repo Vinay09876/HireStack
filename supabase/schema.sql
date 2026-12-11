@@ -118,6 +118,12 @@ create policy "Users can update their own profile"
   on public.profiles for update
   using (auth.uid() = id);
 
+-- Lets the app recreate a user's own profile if it ever goes missing
+-- (see migrations/004_profiles_self_heal.sql).
+create policy "Users can create their own profile"
+  on public.profiles for insert
+  with check (auth.uid() = id);
+
 -- saved_jobs: users can only manage their own bookmarks
 create policy "Users can view their own saved jobs"
   on public.saved_jobs for select

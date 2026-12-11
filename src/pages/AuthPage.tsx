@@ -14,8 +14,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Set when sign-up fails because the email already has an account, so the
+  // error can offer a one-click switch to Sign In instead of a dead end.
+  const [accountExists, setAccountExists] = useState(false);
 
-  const { signUp, signIn, signInWithGoogle, resetPassword, currentUser } = useJob();
+  const { signUp, signIn, signInWithGoogle, currentUser } = useJob();
   const navigate = useNavigate();
   const location = useLocation();
   const redirectTo = (location.state as { from?: Location })?.from?.pathname || '/';
@@ -32,6 +35,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setAccountExists(false);
 
     if (!email || !password) {
       setError('Please fill in all required fields.');
@@ -49,7 +53,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     setLoading(false);
 
     if (result.error) {
-      setError(result.error);
+      if (!isLogin && /already registered|already exists/i.test(result.error)) {
+        setAccountExists(true);
+        setError(`An account with ${email} already exists. Sign in instead, or reset your password if you've forgotten it.`);
+      } else {
+        setError(result.error);
+      }
       return;
     }
 
@@ -66,16 +75,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     // On success, Supabase redirects the browser to Google, so no further action here.
   };
 
-  const handleForgotPassword = async () => {
-    if (!email) {
-      setError('Enter your email above first, then click "Forgot password?".');
-      return;
-    }
-    const result = await resetPassword(email);
-    setError(result.error || '');
-    if (!result.error) {
-      alert(`Password reset email sent to ${email}.`);
-    }
+  // Password resets happen on their own page; carry over whatever email was
+  // already typed so the user doesn't have to enter it twice.
+  const goToForgotPassword = () => {
+    navigate('/forgot-password', { state: { email } });
   };
 
   return (
@@ -145,6 +148,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs">
               {error}
+              {accountExists && (
+                <div className="mt-2 flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLogin(true);
+                      setAccountExists(false);
+                      setError('');
+                      setPassword('');
+                    }}
+                    className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    Sign in instead
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goToForgotPassword}
+                    className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    Reset password
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -193,7 +219,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 {isLogin && (
                   <button
                     type="button"
-                    onClick={handleForgotPassword}
+                    onClick={goToForgotPassword}
                     className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
                   >
                     Forgot password?
@@ -232,6 +258,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 onClick={() => {
                   setIsLogin(!isLogin);
                   setError('');
+                  setAccountExists(false);
                 }}
                 className="ml-1.5 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
               >

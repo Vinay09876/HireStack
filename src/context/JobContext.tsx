@@ -161,7 +161,33 @@ export const JobProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ]);
 
     setSavedJobIds((savedRows || []).map((r: any) => r.job_id));
-    if (profileRow) setUserProfile(mapProfileRow(profileRow));
+    if (profileRow) {
+      setUserProfile(mapProfileRow(profileRow));
+    } else {
+      // The profile row is normally created by a database trigger at sign-up,
+      // but it can go missing (e.g. profiles rows deleted by hand while the
+      // auth account remains). Without it, profile updates silently match 0
+      // rows, so recreate it from the auth user. ignoreDuplicates makes this a
+      // no-op if a row appeared in the meantime. Needs migration 004's insert
+      // policy.
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user && user.id === userId) {
+        const { data: created, error } = await supabase
+          .from('profiles')
+          .upsert(
+            {
+              id: user.id,
+              name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'User',
+              email: user.email || '',
+            },
+            { onConflict: 'id', ignoreDuplicates: true }
+          )
+          .select()
+          .maybeSingle();
+        if (error) console.error('Failed to recreate missing profile:', error.message);
+        if (created) setUserProfile(mapProfileRow(created));
+      }
+    }
     setJobAlert(alertRow ? mapJobAlertRow(alertRow) : null);
   }, []);
 
@@ -284,7 +310,9 @@ export const JobProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetPassword = async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/login`,
+      // Must be listed under Supabase Auth -> URL Configuration -> Redirect
+      // URLs, or Supabase falls back to the project's Site URL.
+      redirectTo: `${window.location.origin}/reset-password`,
     });
     return { error: error?.message };
   };
