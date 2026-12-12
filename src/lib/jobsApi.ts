@@ -4,6 +4,7 @@
 // multi-row query has a deterministic order ending in `id`.
 import { supabase } from './supabase';
 import type { ExperienceLevel, FilterState, Job, JobType } from '../types';
+import { keywordPatterns } from './keywordSearch';
 
 export type SortOption = 'recent' | 'relevance';
 
@@ -91,6 +92,23 @@ export function postedOnOrAfter(days: number, now: Date = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// A value inside a PostgREST or()/and() list, double-quoted so the regex's
+// commas, dots and parentheses aren't read as list syntax.
+const quoted = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+// Jobs whose title, or whose company name, contains every keyword word.
+const titleOrCompanyMatch = (patterns: string[]) =>
+  ['title', 'company_name']
+    .map((column) => `and(${patterns.map((p) => `${column}.imatch.${quoted(p)}`).join(',')})`)
+    .join(',');
+
+// The exact complement of titleOrCompanyMatch (NULL-safe: both columns are
+// non-null in job_listings).
+const notTitleOrCompanyMatch = (patterns: string[]) =>
+  `and(${['title', 'company_name']
+    .map((column) => `or(${patterns.map((p) => `${column}.not.imatch.${quoted(p)}`).join(',')})`)
+    .join(',')})`;
+
 function filteredListings(
   columns: string,
   filters: FilterState,
@@ -99,9 +117,11 @@ function filteredListings(
 ) {
   let query = supabase.from('job_listings').select(columns, options);
 
-  // Keyword: title, company, description, requirements, department.
-  const keyword = filters.searchQuery.trim();
-  if (keyword) query = query.regexIMatch('search_text', toLiteralRegex(keyword));
+  // Keyword: every word, as a whole word, somewhere in the title, company,
+  // description, requirements or department (see keywordSearch.ts).
+  for (const pattern of keywordPatterns(filters.searchQuery)) {
+    query = query.regexIMatch('search_text', pattern);
+  }
 
   // Location: substring match (the dropdown and the homepage's free-text box).
   if (filters.location) query = query.regexIMatch('location', toLiteralRegex(filters.location));
@@ -139,7 +159,81 @@ export interface JobsPageResult {
   total: number;
 }
 
+export interface SearchPageResult extends JobsPageResult {
+  /**
+   * With a keyword: how many results have it in the job title or company
+   * name. They are listed first; the rest only mention it in the description
+   * or requirements. Without a keyword this equals `total`.
+   */
+  titleMatches: number;
+}
+
+/**
+ * A page of jobs matching `filters`. With a keyword, jobs whose title (or
+ * company) matches it come first, then jobs that only mention it elsewhere;
+ * `sort` orders each group.
+ */
 export async function fetchJobsPage({
+  filters,
+  sort,
+  page,
+  pageSize,
+  now,
+}: {
+  filters: FilterState;
+  sort: SortOption;
+  page: number;
+  pageSize: number;
+  now?: Date;
+}): Promise<SearchPageResult> {
+  const patterns = keywordPatterns(filters.searchQuery);
+  if (patterns.length === 0) {
+    const result = await fetchUnrankedPage({ filters, sort, page, pageSize, now });
+    return { ...result, titleMatches: result.total };
+  }
+
+  const primary = (columns: string, options?: { count?: 'exact'; head?: boolean }) =>
+    filteredListings(columns, filters, options, now).or(titleOrCompanyMatch(patterns));
+  const secondary = (columns: string, options?: { count?: 'exact'; head?: boolean }) =>
+    filteredListings(columns, filters, options, now).or(notTitleOrCompanyMatch(patterns));
+
+  const [primaryCount, secondaryCount] = await Promise.all([
+    primary('id', { count: 'exact', head: true }),
+    secondary('id', { count: 'exact', head: true }),
+  ]);
+  if (primaryCount.error) fail('Failed to load jobs', primaryCount.error);
+  if (secondaryCount.error) fail('Failed to load jobs', secondaryCount.error);
+  const titleMatches = primaryCount.count ?? 0;
+  const otherMatches = secondaryCount.count ?? 0;
+
+  // This page's slice of [title matches..., other matches...]. Ranges are
+  // only requested when non-empty: PostgREST rejects an offset past the end.
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize; // exclusive
+  const primaryRange = [Math.min(from, titleMatches), Math.min(to, titleMatches)] as const;
+  const secondaryRange = [
+    Math.min(Math.max(from - titleMatches, 0), otherMatches),
+    Math.min(Math.max(to - titleMatches, 0), otherMatches),
+  ] as const;
+
+  const fetchRange = async (
+    query: typeof primary,
+    [start, end]: readonly [number, number]
+  ): Promise<Job[]> => {
+    if (start >= end) return [];
+    const { data, error } = await sorted(query(LIST_COLUMNS), sort).range(start, end - 1);
+    if (error) fail('Failed to load jobs', error);
+    return toJobs(data);
+  };
+  const [primaryJobs, secondaryJobs] = await Promise.all([
+    fetchRange(primary, primaryRange),
+    fetchRange(secondary, secondaryRange),
+  ]);
+
+  return { jobs: [...primaryJobs, ...secondaryJobs], total: titleMatches + otherMatches, titleMatches };
+}
+
+async function fetchUnrankedPage({
   filters,
   sort,
   page,

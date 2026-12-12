@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Briefcase,
@@ -30,6 +30,32 @@ export const Header: React.FC = () => {
         ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/50'
         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/60 dark:hover:bg-slate-800/60'
     }`;
+
+  const [searchText, setSearchText] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // "/" anywhere (except while typing in a field) focuses the search box.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+      if (!searchInputRef.current || searchInputRef.current.offsetParent === null) return; // hidden (small screens)
+      e.preventDefault();
+      searchInputRef.current.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const submitSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchText.trim();
+    // The nonce lets an already-open job list pick up the new keyword.
+    navigate(q ? `/jobs?q=${encodeURIComponent(q)}` : '/jobs', { state: { headerSearch: Date.now() } });
+    setSearchText('');
+    searchInputRef.current?.blur();
+  };
 
   const handleLogout = () => {
     logout();
@@ -85,17 +111,33 @@ export const Header: React.FC = () => {
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* Quick Find Link */}
-            <Link
-              to="/jobs"
-              className="hidden lg:flex items-center gap-2 px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-xl transition-colors border border-slate-200/60 dark:border-slate-700/60"
+            {/* Quick search: Enter opens the job list filtered by the keyword */}
+            <form
+              role="search"
+              onSubmit={submitSearch}
+              className="hidden lg:flex items-center gap-2 w-64 px-3 py-1.5 text-xs bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 focus-within:bg-white dark:focus-within:bg-slate-900 focus-within:ring-2 focus-within:ring-indigo-500/30 rounded-xl transition-colors border border-slate-200/60 dark:border-slate-700/60 cursor-text"
+              onClick={() => searchInputRef.current?.focus()}
             >
-              <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              <span>Search 15+ top tech roles...</span>
+              <Search className="w-3.5 h-3.5 shrink-0 text-slate-600 dark:text-slate-300" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchText('');
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder="Search jobs, skills, companies..."
+                aria-label="Search jobs"
+                className="flex-1 min-w-0 bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-hidden [&::-webkit-search-cancel-button]:hidden"
+              />
               <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
                 /
               </kbd>
-            </Link>
+            </form>
 
             {/* Dark Mode Toggle */}
             <button

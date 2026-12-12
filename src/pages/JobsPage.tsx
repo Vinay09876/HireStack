@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   Search,
   Filter,
@@ -62,6 +62,21 @@ export const JobsPage: React.FC = () => {
     };
   });
 
+  // A search submitted from the header while this page is already open:
+  // take the new keyword, keep the other filters. (The header marks its
+  // navigation with a `headerSearch` nonce, so this page's own URL updates
+  // below never feed back into the filters.)
+  const location = useLocation();
+  const headerSearch = (location.state as { headerSearch?: number } | null)?.headerSearch;
+  useEffect(() => {
+    if (!headerSearch) return;
+    const q = new URLSearchParams(location.search).get('q') || '';
+    // Always a new object, so the URL sync below restores the other filters
+    // (the header link only carries `q`).
+    setFilters((f) => ({ ...f, searchQuery: q }));
+    // Runs once per header search; location.search is read, not watched.
+  }, [headerSearch]);
+
   // Sync URL params when filters change
   useEffect(() => {
     const params = new URLSearchParams();
@@ -112,6 +127,10 @@ export const JobsPage: React.FC = () => {
 
   const [paginatedJobs, setPaginatedJobs] = useState<Job[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  // For a keyword search: how many results match in the title (listed
+  // first), and the keyword those results are for.
+  const [titleMatches, setTitleMatches] = useState(0);
+  const [resultKeyword, setResultKeyword] = useState('');
   const [hasLoaded, setHasLoaded] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -127,6 +146,8 @@ export const JobsPage: React.FC = () => {
         if (requestId !== latestRequest.current) return;
         setPaginatedJobs(result.jobs);
         setTotalCount(result.total);
+        setTitleMatches(result.titleMatches);
+        setResultKeyword(queryFilters.searchQuery.trim());
         setHasLoaded(true);
       })
       .catch((err) => {
@@ -134,6 +155,14 @@ export const JobsPage: React.FC = () => {
         setPageError(err instanceof Error ? err.message : 'Failed to load jobs.');
       });
   }, [queryFilters, sortBy, currentPage, reloadToken]);
+
+  // Where the "also mentioned in the description" group starts on this
+  // page, or -1 if it doesn't start here.
+  const pageStart = (currentPage - 1) * ITEMS_PER_PAGE;
+  const otherMatchesStartIndex =
+    resultKeyword && titleMatches < totalCount && titleMatches >= pageStart && titleMatches < pageStart + ITEMS_PER_PAGE
+      ? titleMatches - pageStart
+      : -1;
 
   // Pagination calculation
   const totalPages = Math.ceil(totalCount / ITEMS_PER_PAGE) || 1;
@@ -205,7 +234,7 @@ export const JobsPage: React.FC = () => {
                   type="text"
                   value={filters.searchQuery}
                   onChange={(e) => setFilters({ ...filters, searchQuery: e.target.value })}
-                  placeholder="Filter by keyword..."
+                  placeholder="Search title, skill or company..."
                   className="w-full text-xs pl-9 pr-8 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/30 text-slate-900 dark:text-slate-100"
                 />
                 {filters.searchQuery && (
@@ -254,6 +283,12 @@ export const JobsPage: React.FC = () => {
                 Found <span className="font-semibold text-slate-900 dark:text-white">{totalCount}</span> positions
                 {filters.company && <span> at <strong className="text-indigo-600 dark:text-indigo-400">{filters.company}</strong></span>}
                 {filters.location && <span> in <strong>{filters.location}</strong></span>}
+                {resultKeyword && totalCount > 0 && (
+                  <span>
+                    {' '}· <span className="font-semibold text-slate-900 dark:text-white">{titleMatches}</span> with
+                    {' '}&ldquo;{resultKeyword}&rdquo; in the title
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-auto">
@@ -289,8 +324,20 @@ export const JobsPage: React.FC = () => {
               </div>
             ) : paginatedJobs.length > 0 ? (
               <div className="space-y-3.5">
-                {paginatedJobs.map((job) => (
-                  <JobCard key={job.id} job={job} variant="list" />
+                {paginatedJobs.map((job, index) => (
+                  <React.Fragment key={job.id}>
+                    {index === otherMatchesStartIndex && (
+                      <div className="flex items-center gap-3 pt-2 pb-1">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          {titleMatches === 0
+                            ? `No job titles match “${resultKeyword}” — these jobs mention it in the description`
+                            : `Other jobs that mention “${resultKeyword}” in the description`}
+                        </span>
+                        <span className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                      </div>
+                    )}
+                    <JobCard job={job} variant="list" />
+                  </React.Fragment>
                 ))}
               </div>
             ) : (
