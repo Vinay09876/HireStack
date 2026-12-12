@@ -22,6 +22,8 @@ import { JobCard } from '../components/JobCard';
 import { formatPostedDate } from '../utils/date';
 import { fetchJobById, fetchJobsByCompany, fetchSimilarJobs } from '../lib/jobsApi';
 import { Job } from '../types';
+import { usePageMeta } from '../seo/Seo';
+import { JOB_NOT_FOUND_META, jobMeta } from '../seo/meta';
 
 // Max other roles listed in the sidebar (the total is still shown).
 const OTHER_ROLES_LIMIT = 50;
@@ -91,6 +93,11 @@ export const JobDetailPage: React.FC = () => {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [id]);
+
+  // Head metadata (title, description, canonical, JobPosting JSON-LD).
+  const seoCompany = job ? getCompanyById(job.companyId) : undefined;
+  // Left untouched while loading or on a load error.
+  usePageMeta(loadError || loading ? null : job ? jobMeta(job, seoCompany) : JOB_NOT_FOUND_META);
 
   if (loadError) {
     return (

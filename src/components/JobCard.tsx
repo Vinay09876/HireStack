@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { MapPin, Briefcase, DollarSign, Clock, Building, ArrowUpRight } from 'lucide-react';
 import { Job } from '../types';
 import { CompanyLogo } from './CompanyLogo';
@@ -75,7 +75,10 @@ export const JobCard: React.FC<JobCardProps> = ({
 
           {/* Job Title */}
           <h3 className="font-semibold text-base text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors line-clamp-2 mb-2">
-            {job.title}
+            {/* A real link so crawlers can discover job pages; the card itself stays clickable. */}
+            <Link to={`/jobs/${job.id}`} onClick={(e) => e.stopPropagation()}>
+              {job.title}
+            </Link>
           </h3>
 
           {/* Description snippet */}
@@ -163,7 +166,10 @@ export const JobCard: React.FC<JobCardProps> = ({
             </div>
 
             <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-              {job.title}
+              {/* A real link so crawlers can discover job pages; the card itself stays clickable. */}
+              <Link to={`/jobs/${job.id}`} onClick={(e) => e.stopPropagation()}>
+                {job.title}
+              </Link>
             </h3>
 
             {/* Meta Tags Row */}

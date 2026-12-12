@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { MapPin, Users, Calendar, ArrowRight, Briefcase } from 'lucide-react';
 import { Company } from '../types';
 import { CompanyLogo } from './CompanyLogo';
@@ -29,7 +29,10 @@ export const CompanyCard: React.FC<CompanyCardProps> = ({ company }) => {
             <CompanyLogo src={company.logoUrl} name={company.name} size="lg" />
             <div>
               <h3 className="font-semibold text-lg text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                {company.name}
+                {/* A real link so crawlers can discover company pages. */}
+                <Link to={`/companies/${company.id}`} onClick={(e) => e.stopPropagation()}>
+                  {company.name}
+                </Link>
               </h3>
               <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 <MapPin className="w-3.5 h-3.5 shrink-0 text-slate-400" />

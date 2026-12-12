@@ -1,0 +1,9 @@
+# https://hirestack.vinaycode.com/robots.txt
+# Account and auth pages (/login, /signup, /dashboard, password reset) are not
+# blocked here on purpose: they send "noindex" (meta tag + X-Robots-Tag
+# header), and crawlers must be able to fetch them to see it.
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://hirestack.vinaycode.com/sitemap.xml

@@ -16,6 +16,8 @@ import { CompanyLogo } from '../components/CompanyLogo';
 import { JobCard } from '../components/JobCard';
 import { fetchJobsByCompany } from '../lib/jobsApi';
 import { Job } from '../types';
+import { usePageMeta } from '../seo/Seo';
+import { COMPANY_NOT_FOUND_META, companyMeta } from '../seo/meta';
 
 export const CompanyDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -66,6 +68,11 @@ export const CompanyDetailPage: React.FC = () => {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [id]);
+
+  // Head metadata. The company profile comes from the companies list, so it
+  // is usable before this company's jobs finish loading. Left untouched while
+  // the list is loading (the prerendered HTML already has it).
+  usePageMeta(company ? companyMeta(company) : companiesLoading || companiesError ? null : COMPANY_NOT_FOUND_META);
 
   if (loadError) {
     return (

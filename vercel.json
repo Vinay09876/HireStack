@@ -1,5 +1,29 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/jobs", "destination": "/jobs/index.html" },
+    { "source": "/companies", "destination": "/companies/index.html" },
+    { "source": "/job-alerts", "destination": "/job-alerts/index.html" },
+    { "source": "/login", "destination": "/login/index.html" },
+    { "source": "/signup", "destination": "/signup/index.html" },
+    { "source": "/forgot-password", "destination": "/forgot-password/index.html" },
+    { "source": "/reset-password", "destination": "/reset-password/index.html" },
+    { "source": "/dashboard", "destination": "/dashboard/index.html" },
+    { "source": "/jobs/:id", "destination": "/job-detail.html" },
+    { "source": "/companies/:id", "destination": "/company-detail.html" }
+  ],
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    },
+    { "source": "/login", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/signup", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/forgot-password", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/reset-password", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/dashboard", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/job-detail.html", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/company-detail.html", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/404.html", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] }
   ]
 }
