@@ -98,19 +98,22 @@ async function scrapeCompany(company, runStartedAt) {
     await upsertCompany(company);
 
     const rawJobs = await fetchCompanyJobs(adapter, company);
-    const { jobs: normalized } = prepareJobs(company, rawJobs, runStartedAt);
+    const { indiaCount, jobs: normalized } = prepareJobs(company, rawJobs, runStartedAt);
 
     await upsertJobs(normalized);
 
-    if (normalized.length === 0) {
+    if (indiaCount === 0) {
       // Zero India jobs is far more often a transient/upstream glitch than
       // a company genuinely closing every role, so don't wipe its listings.
       console.warn(`${company.name}: 0 India-based jobs returned; skipping deactivation of its existing jobs`);
     } else {
+      // Also removes listings that are no longer India tech roles.
       await deactivateMissingJobs(company.id, runStartedAt);
     }
 
-    console.log(`${company.name}: ${rawJobs.length} total, ${normalized.length} India-based`);
+    console.log(
+      `${company.name}: ${rawJobs.length} total, ${indiaCount} India-based, ${normalized.length} India tech roles`
+    );
     return { ...base, total: rawJobs.length, india: normalized.length, status: 'ok' };
   } catch (err) {
     const kind = err instanceof ScrapeError ? err.kind : 'db';
@@ -143,7 +146,7 @@ function writeStepSummary(summary, verdict) {
   const lines = [
     `## Scrape ${verdict.ok ? 'succeeded' : 'FAILED'}`,
     '',
-    `- ${ok.length} companies scraped, ${ok.reduce((n, s) => n + (s.india || 0), 0)} India jobs upserted`,
+    `- ${ok.length} companies scraped, ${ok.reduce((n, s) => n + (s.india || 0), 0)} India tech jobs upserted`,
     `- ${verdict.fetchFailures.length} companies skipped (couldn't be fetched; their existing jobs were kept)`,
     '',
   ];

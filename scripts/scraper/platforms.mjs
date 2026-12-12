@@ -6,6 +6,7 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 import { currentSignal, noteDetailFailure, shouldSkipDetails, throwIfAborted } from './run-context.mjs';
+import { isTechJob } from './normalize.mjs';
 
 // Rejects early if the company's fetch is cancelled (see run-context.mjs), so
 // a timed-out adapter's pagination/backoff loops stop instead of running on.
@@ -267,9 +268,13 @@ export async function fetchSmartRecruiters(company) {
   const jobs = [];
   let offset = 0;
   const limit = 100;
-  const maxPages = 20; // safety cap: 2000 postings per company per run
+  const maxPages = 20; // safety cap: 2000 India postings per company per run
   for (let page = 0; page < maxPages; page++) {
-    const url = `https://api.smartrecruiters.com/v1/companies/${company.platformId}/postings?limit=${limit}&offset=${offset}`;
+    // country=in: India postings only. Without it, large employers (Bosch has
+    // 5000+ worldwide) hit the page cap long before reaching India jobs.
+    const url =
+      `https://api.smartrecruiters.com/v1/companies/${company.platformId}/postings` +
+      `?country=in&limit=${limit}&offset=${offset}`;
     const data = await fetchJson(url);
     const batch = data.content || [];
     jobs.push(...batch);
@@ -288,13 +293,17 @@ export async function fetchSmartRecruiters(company) {
       postedDate: job.releasedDate ? job.releasedDate.slice(0, 10) : null,
       applicationUrl: `https://jobs.smartrecruiters.com/${company.platformId}/${job.id}`,
       isRemote: loc.remote === true,
+      countryHint: loc.country || null,
     };
   });
 
+  // Descriptions only for jobs that will be kept (non-tech roles are dropped
+  // in prepareJobs anyway), to keep request volume down.
+  const needDetails = results.filter((job) => isTechJob(job, { defaultTech: !!company.itServices }));
   const DETAIL_CONCURRENCY = 5;
-  for (let i = 0; i < results.length; i += DETAIL_CONCURRENCY) {
+  for (let i = 0; i < needDetails.length; i += DETAIL_CONCURRENCY) {
     if (shouldSkipDetails()) break;
-    const batch = results.slice(i, i + DETAIL_CONCURRENCY);
+    const batch = needDetails.slice(i, i + DETAIL_CONCURRENCY);
     await Promise.all(
       batch.map(async (job) => {
         try {
@@ -307,7 +316,7 @@ export async function fetchSmartRecruiters(company) {
         }
       })
     );
-    if (i + DETAIL_CONCURRENCY < results.length) await sleep(PAGE_DELAY_MS);
+    if (i + DETAIL_CONCURRENCY < needDetails.length) await sleep(PAGE_DELAY_MS);
   }
 
   return results;
@@ -330,41 +339,110 @@ async function fetchWorkdayJobDetail(company, externalPath) {
   return stripHtml(info.jobDescription || '');
 }
 
+// Workday's ID for the country India. Workday country IDs are global (the
+// same in every tenant), whatever the tenant names its country facet.
+const WORKDAY_INDIA_COUNTRY_ID = 'c4f78be1a8f14da0ab49ce1162348a5e';
+
+// Workday's facet tree -> flat [{ param, id, descriptor }]. Facets can nest
+// one level (e.g. locationMainGroup -> locations), and a nested group carries
+// its own facetParameter.
+function flattenWorkdayFacets(facets) {
+  const out = [];
+  const walk = (param, values) => {
+    for (const value of values || []) {
+      if (Array.isArray(value.values)) walk(value.facetParameter || param, value.values);
+      else if (value.id && param) out.push({ param, id: value.id, descriptor: value.descriptor || '' });
+    }
+  };
+  for (const facet of facets || []) walk(facet.facetParameter, facet.values);
+  return out;
+}
+
+/**
+ * The appliedFacets that restrict a Workday search to India, from the facets
+ * of an unfiltered search, or null if the tenant has no usable India facet:
+ *   1. a country facet with India (by Workday's global India ID, or a value
+ *      named exactly "India" in a facet whose name mentions country), else
+ *   2. every location value that names India or an Indian city.
+ */
+export function workdayIndiaFacets(facets) {
+  const values = flattenWorkdayFacets(facets);
+  const country =
+    values.find((v) => v.id === WORKDAY_INDIA_COUNTRY_ID) ||
+    values.find((v) => /country/i.test(v.param) && /^\s*india\s*$/i.test(v.descriptor));
+  if (country) return { [country.param]: [country.id] };
+
+  const byParam = new Map();
+  for (const v of values) {
+    if (!/location/i.test(v.param)) continue;
+    const text = v.descriptor.toLowerCase();
+    if (!WORKDAY_INDIA_HINTS.some((hint) => text.includes(hint))) continue;
+    byParam.set(v.param, [...(byParam.get(v.param) || []), v.id]);
+  }
+  const best = [...byParam.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+  return best ? { [best[0]]: best[1] } : null;
+}
+
 export async function fetchWorkday(company) {
-  const jobs = [];
-  let offset = 0;
+  const url = `https://${company.workdayHost}/wday/cxs/${company.platformId}/${company.workdaySite}/jobs`;
   const limit = 20;
-  const maxPages = 25; // safety cap: 500 jobs per company per run
-  for (let page = 0; page < maxPages; page++) {
-    const url = `https://${company.workdayHost}/wday/cxs/${company.platformId}/${company.workdaySite}/jobs`;
-    const data = await fetchJson(url, {
+  const searchPage = (appliedFacets, offset) =>
+    fetchJson(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ appliedFacets: {}, limit, offset, searchText: '' }),
+      body: JSON.stringify({ appliedFacets, limit, offset, searchText: '' }),
     });
-    const batch = data.jobPostings || [];
-    jobs.push(...batch);
-    offset += limit;
-    if (batch.length < limit) break;
-    await sleep(PAGE_DELAY_MS);
-  }
+  const paginate = async (appliedFacets, firstPage, maxPages) => {
+    const jobs = [];
+    let data = firstPage;
+    for (let page = 0; page < maxPages; page++) {
+      if (!data) {
+        await sleep(PAGE_DELAY_MS);
+        data = await searchPage(appliedFacets, page * limit);
+      }
+      const batch = data.jobPostings || [];
+      jobs.push(...batch);
+      if (batch.length < limit) break;
+      data = null;
+    }
+    return jobs;
+  };
 
-  const india = [];
-  const nonIndia = [];
-  for (const job of jobs) {
-    const locationsText = job.locationsText || '';
-    const isIndiaLooking = WORKDAY_INDIA_HINTS.some((hint) => locationsText.toLowerCase().includes(hint));
-    (isIndiaLooking ? india : nonIndia).push(job);
+  // The first, unfiltered page carries the tenant's facets. Searching with
+  // the India facet then returns India jobs only, so big global employers
+  // (Salesforce: 1400+ worldwide, ~100 in India) aren't cut off by the page
+  // cap before their India jobs, and far fewer pages are requested.
+  const firstPage = await searchPage({}, 0);
+  const indiaFacets = workdayIndiaFacets(firstPage.facets);
+  let jobs = null;
+  if (indiaFacets) {
+    try {
+      jobs = await paginate(indiaFacets, null, 100); // safety cap: 2000 India jobs
+    } catch (err) {
+      // A tenant that rejects the facet (4xx other than a rate limit) falls
+      // back to the unfiltered search; anything else fails the company as usual.
+      if (!(err.status >= 400 && err.status < 500 && err.status !== 429)) throw err;
+      console.warn(`  ${company.name}: Workday India filter rejected (HTTP ${err.status}); using the unfiltered search`);
+    }
   }
+  const indiaFiltered = jobs !== null;
+  if (!indiaFiltered) jobs = await paginate({}, firstPage, 25); // safety cap: 500 jobs
+
+  // Descriptions only for India tech roles (the rest are dropped in prepareJobs).
+  const needDetails = jobs.filter((job) => {
+    const locationsText = (job.locationsText || '').toLowerCase();
+    const isIndiaLooking = indiaFiltered || WORKDAY_INDIA_HINTS.some((hint) => locationsText.includes(hint));
+    return isIndiaLooking && isTechJob({ title: job.title }, { defaultTech: !!company.itServices });
+  });
 
   // Detail fetches only run for India-looking postings (list-only for the
   // rest keeps request volume down), in small concurrent batches so a
   // company with hundreds of India jobs doesn't take minutes sequentially.
   const DETAIL_CONCURRENCY = 5;
   const descriptionByPath = new Map();
-  for (let i = 0; i < india.length; i += DETAIL_CONCURRENCY) {
+  for (let i = 0; i < needDetails.length; i += DETAIL_CONCURRENCY) {
     if (shouldSkipDetails()) break;
-    const batch = india.slice(i, i + DETAIL_CONCURRENCY);
+    const batch = needDetails.slice(i, i + DETAIL_CONCURRENCY);
     const batchResults = await Promise.all(
       batch.map(async (job) => {
         if (!job.externalPath) return null;
@@ -380,7 +458,7 @@ export async function fetchWorkday(company) {
     for (const entry of batchResults) {
       if (entry) descriptionByPath.set(entry[0], entry[1]);
     }
-    if (i + DETAIL_CONCURRENCY < india.length) await sleep(PAGE_DELAY_MS);
+    if (i + DETAIL_CONCURRENCY < needDetails.length) await sleep(PAGE_DELAY_MS);
   }
 
   return jobs.map((job) => {
@@ -394,6 +472,9 @@ export async function fetchWorkday(company) {
       applicationUrl: `https://${company.workdayHost}/${company.workdaySite}${job.externalPath}`,
       description: descriptionByPath.get(job.externalPath) || undefined,
       isRemote: /remote/i.test(locationsText),
+      // With the India facet, every posting is in India even when its
+      // locationsText is just "2 Locations".
+      countryHint: indiaFiltered ? 'IN' : null,
     };
   });
 }
@@ -423,22 +504,47 @@ async function fetchOracleHcmJobDetail(company, jobId) {
 }
 
 export async function fetchOracleHcm(company) {
-  const jobs = [];
-  let offset = 0;
   const limit = 25;
-  const maxPages = 25;
-  for (let page = 0; page < maxPages; page++) {
-    const finder = `findReqs;siteNumber=${company.siteNumber},facetsList=LOCATIONS;limit=${limit};offset=${offset}`;
+  const searchPage = (offset, locationFacetId) => {
+    const facet = locationFacetId ? `,selectedLocationsFacet=${locationFacetId}` : '';
+    // Finder parameters are comma-separated. (";" separates values *within*
+    // facetsList, so "facetsList=LOCATIONS;limit=25;offset=50" silently
+    // ignored the paging and returned page 1 every time.)
+    const finder = `findReqs;siteNumber=${company.siteNumber},facetsList=LOCATIONS,limit=${limit},offset=${offset}${facet}`;
     const url =
       `https://${company.platformId}/hcmRestApi/resources/latest/recruitingCEJobRequisitions` +
       `?onlyData=true&expand=requisitionList.secondaryLocations&finder=${encodeURIComponent(finder)}`;
-    const data = await fetchJson(url);
-    const requisitions = data.items?.[0]?.requisitionList || [];
-    jobs.push(...requisitions);
-    offset += limit;
-    if (requisitions.length < limit) break;
-    await sleep(PAGE_DELAY_MS);
-  }
+    return fetchJson(url).then((data) => data.items?.[0] || {});
+  };
+  const paginate = async (firstPage, locationFacetId, maxPages) => {
+    const jobs = [];
+    const seen = new Set();
+    let data = firstPage;
+    for (let page = 0; page < maxPages; page++) {
+      if (!data) {
+        await sleep(PAGE_DELAY_MS);
+        data = await searchPage(page * limit, locationFacetId);
+      }
+      const requisitions = data.requisitionList || [];
+      const fresh = requisitions.filter((r) => !seen.has(r.Id));
+      for (const r of fresh) seen.add(r.Id);
+      jobs.push(...fresh);
+      // Stop at the last page - or if paging stops advancing, so a server
+      // that ignores the offset can't loop the same page up to the cap.
+      if (requisitions.length < limit || fresh.length === 0) break;
+      data = null;
+    }
+    return jobs;
+  };
+
+  // The first, unfiltered page lists the location facets; the country-level
+  // "India" one restricts the search to India jobs, so big global employers
+  // (JPMorgan: 6000+ worldwide, ~230 in India) aren't cut off by the page cap.
+  const firstPage = await searchPage(0, null);
+  const indiaFacet = (firstPage.locationsFacet || []).find((f) => /^\s*india\s*$/i.test(f.Name || ''));
+  const jobs = indiaFacet
+    ? await paginate(null, indiaFacet.Id, 80) // safety cap: 2000 India jobs
+    : await paginate(firstPage, null, 25); // safety cap: 625 jobs
 
   const results = jobs.map((job) => ({
     externalId: job.Id,
@@ -448,7 +554,9 @@ export async function fetchOracleHcm(company) {
     postedDate: job.PostedDate ? job.PostedDate.slice(0, 10) : null,
     applicationUrl: `https://${company.platformId}/hcmUI/CandidateExperience/en/sites/${company.siteNumber}/job/${job.Id}`,
     isRemote: (job.WorkplaceTypeCode || '').toLowerCase() === 'remote',
-    countryHint: job.PrimaryLocationCountry || null,
+    // With the India facet every job is in India, even one whose primary
+    // location is abroad with an Indian secondary location.
+    countryHint: indiaFacet ? 'IN' : job.PrimaryLocationCountry || null,
   }));
 
   // Detail-fetch only India-looking postings to keep request volume down,
@@ -462,10 +570,12 @@ export async function fetchOracleHcm(company) {
     }
     return WORKDAY_INDIA_HINTS.some((hint) => (j.location || '').toLowerCase().includes(hint));
   });
+  // ...and only for tech roles (the rest are dropped in prepareJobs).
+  const needDetails = indiaResults.filter((j) => isTechJob(j, { defaultTech: !!company.itServices }));
   const DETAIL_CONCURRENCY = 5;
-  for (let i = 0; i < indiaResults.length; i += DETAIL_CONCURRENCY) {
+  for (let i = 0; i < needDetails.length; i += DETAIL_CONCURRENCY) {
     if (shouldSkipDetails()) break;
-    const batch = indiaResults.slice(i, i + DETAIL_CONCURRENCY);
+    const batch = needDetails.slice(i, i + DETAIL_CONCURRENCY);
     await Promise.all(
       batch.map(async (job) => {
         try {
@@ -480,7 +590,7 @@ export async function fetchOracleHcm(company) {
         }
       })
     );
-    if (i + DETAIL_CONCURRENCY < indiaResults.length) await sleep(PAGE_DELAY_MS);
+    if (i + DETAIL_CONCURRENCY < needDetails.length) await sleep(PAGE_DELAY_MS);
   }
 
   return results;
@@ -490,7 +600,9 @@ export async function fetchAmazonCustom() {
   const jobs = [];
   let offset = 0;
   const limit = 100;
-  const maxPages = 10; // Amazon India subset only, cap at 1000
+  // India subset only (~2000 jobs, many non-tech: the tech filter in
+  // prepareJobs keeps the tech ones). Cap at 3000.
+  const maxPages = 30;
   for (let page = 0; page < maxPages; page++) {
     const url = `https://www.amazon.jobs/en/search.json?offset=${offset}&result_limit=${limit}&sort=recent&country=IND`;
     const data = await fetchJson(url);

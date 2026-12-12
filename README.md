@@ -6,13 +6,13 @@ A job search platform that brings together tech job listings from 60+ top compan
 
 ## What's built
 
-- **Job search & browsing** — search by keyword, filter by location, company, job type, and experience level, sort by recency/relevance, paginated listings.
+- **Job search & browsing** — search by keyword (whole-word matching with common skill spellings treated alike, e.g. `react.js` = `ReactJS` = `React`; jobs with the keyword in the title are listed first), filter by location, company, job type, and experience level, sort by recency/relevance, paginated listings.
 - **Job detail pages** — full description, responsibilities, requirements, and qualifications where the source data provides them, with a direct "Apply Now" link to the real company page.
 - **Company profiles** — company overview pages listing all of that company's open roles.
 - **Authentication** — real email/password and Google OAuth sign-in via Supabase Auth (not mock/local storage).
 - **Dashboard** — saved/bookmarked jobs and editable job preferences per user.
 - **Job Alerts** *(built, currently disabled pending a custom domain — see below)* — users set a target role, skills, and experience level; a scheduled script matches new job postings against every user's saved preferences and emails a daily digest via Resend. Every job link in the email goes to HireStack's own job detail page first, never straight to the external company page.
-- **Automated scraping** — a Node.js scraper (`scripts/scraper/`) pulls real, live job postings directly from each company's own careers API/ATS platform on a schedule (via GitHub Actions), filters to India-based roles, and upserts them into Supabase. Supports Greenhouse, Lever, SmartRecruiters, Workday, Oracle HCM, Eightfold, TurboHire, Zoho Recruit, Phenom/Job2Web, Darwinbox, and several company-specific custom APIs.
+- **Automated scraping** — a Node.js scraper (`scripts/scraper/`) pulls real, live job postings directly from each company's own careers API/ATS platform on a schedule (via GitHub Actions), filters to India-based tech roles, and upserts them into Supabase. Where the platform supports it (SmartRecruiters, Workday, Oracle HCM), only India jobs are requested, so large global employers aren't cut off by page caps. Supports Greenhouse, Lever, SmartRecruiters, Workday, Oracle HCM, Eightfold, TurboHire, Zoho Recruit, Phenom/Job2Web, Darwinbox, and several company-specific custom APIs.
 - **Real per-job descriptions** — for platforms whose list APIs don't expose a description (Workday, Oracle HCM, Eightfold, Phenom/Job2Web), the scraper does a second, targeted per-job request and parses the real HTML into Key Responsibilities / Requirements / Qualifications sections rather than showing a generic placeholder.
 
 ## Tech Stack
@@ -36,7 +36,7 @@ src/
 scripts/scraper/
   index.mjs         main scrape run: fetches every configured company, normalizes, upserts to Supabase
   platforms.mjs     one fetcher per ATS/platform (Greenhouse, Lever, Workday, Oracle HCM, etc.)
-  normalize.mjs     India-location filtering, job type/experience-level inference, row shaping
+  normalize.mjs     India-location and tech-role filtering, job type/experience-level inference, row shaping
   companies.json    the list of companies to scrape and their platform-specific config
   send-alerts.mjs   daily job-alert matching + email digest script
 
@@ -75,7 +75,7 @@ supabase/
 
 The scraper runs automatically on a schedule via GitHub Actions once the required repository secrets (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) are configured. The job-alerts workflow is manual-only (`workflow_dispatch`) while Job Alerts is disabled; it also needs `RESEND_API_KEY` and `SITE_URL`.
 
-**When the scrape fails vs. moves on.** Careers sites regularly throttle or block GitHub's shared runner IPs (Workday, Netflix, Urban Company and Flipkart all have), so a company that can't be fetched is *skipped*, not fatal: it gets one retry at the end of the run after a cooldown, and if it still fails its existing jobs are left untouched and the run carries on. Skipped companies appear as warnings on the Actions run page and in its step summary. The run only fails (exit 1) on a database or config error, a crash, or when more than half of the companies fail to fetch at once (a systemic problem). Companies marked `"knownFailing": true` in `companies.json` are not retried and are shown as notices instead of warnings. To stay under vendor-wide rate limits, Workday requests are spaced out across all Workday companies, and optional per-job description fetches are dropped for a company (keeping its job list) once they get rate-limited or run long. Apply the SQL files in `supabase/migrations/` in numeric order before deploying changes that depend on them.
+**When the scrape fails vs. moves on.** Careers sites regularly throttle or block GitHub's shared runner IPs (Workday, Netflix, Urban Company and Flipkart all have), so a company that can't be fetched is *skipped*, not fatal: it gets one retry at the end of the run after a cooldown, and if it still fails its existing jobs are left untouched and the run carries on. Skipped companies appear as warnings on the Actions run page and in its step summary. The run only fails (exit 1) on a database or config error, a crash, or when more than half of the companies fail to fetch at once (a systemic problem). Companies marked `"itServices": true` count generic titles ("Senior Analyst") as tech roles. Companies marked `"knownFailing": true` in `companies.json` are not retried and are shown as notices instead of warnings. To stay under vendor-wide rate limits, Workday requests are spaced out across all Workday companies, and optional per-job description fetches are dropped for a company (keeping its job list) once they get rate-limited or run long. Apply the SQL files in `supabase/migrations/` in numeric order before deploying changes that depend on them.
 
 ## Known limitations
 

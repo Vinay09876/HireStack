@@ -610,7 +610,8 @@
     "headquarters": "Mumbai, Maharashtra",
     "founded": "1990",
     "employees": "30,000+",
-    "bannerGradient": "from-indigo-700 via-blue-700 to-slate-900"
+    "bannerGradient": "from-indigo-700 via-blue-700 to-slate-900",
+    "itServices": true
   },
   {
     "id": "swiggy",
@@ -705,7 +706,8 @@
     "headquarters": "Bengaluru, Karnataka",
     "founded": "1981",
     "employees": "340,000+",
-    "bannerGradient": "from-blue-700 via-indigo-700 to-slate-900"
+    "bannerGradient": "from-blue-700 via-indigo-700 to-slate-900",
+    "itServices": true
   },
   {
     "id": "wipro",
@@ -719,7 +721,8 @@
     "headquarters": "Bengaluru, Karnataka",
     "founded": "1945",
     "employees": "230,000+",
-    "bannerGradient": "from-indigo-700 via-blue-800 to-slate-900"
+    "bannerGradient": "from-indigo-700 via-blue-800 to-slate-900",
+    "itServices": true
   },
   {
     "id": "hcltech",
@@ -727,14 +730,19 @@
     "platform": "phenom-jobstream",
     "phenomHost": "careers.hcltech.com",
     "phenomLocationParam": "",
-    "phenomFacetFilters": { "custCountryRegion": ["India"] },
+    "phenomFacetFilters": {
+      "custCountryRegion": [
+        "India"
+      ]
+    },
     "logoUrl": "https://images.unsplash.com/photo-1560472355-536a377fc82b?w=128&h=128&fit=crop&crop=faces&q=80",
     "about": "HCLTech is a global technology company helping enterprises reimagine their businesses for the digital age.",
     "websiteUrl": "https://careers.hcltech.com",
     "headquarters": "Noida, Uttar Pradesh",
     "founded": "1976",
     "employees": "220,000+",
-    "bannerGradient": "from-blue-700 via-cyan-700 to-teal-800"
+    "bannerGradient": "from-blue-700 via-cyan-700 to-teal-800",
+    "itServices": true
   },
   {
     "id": "capgemini",
@@ -746,7 +754,8 @@
     "headquarters": "Mumbai, Maharashtra",
     "founded": "1967",
     "employees": "90,000+",
-    "bannerGradient": "from-blue-600 via-sky-700 to-blue-900"
+    "bannerGradient": "from-blue-600 via-sky-700 to-blue-900",
+    "itServices": true
   },
   {
     "id": "phonepe",
@@ -787,5 +796,239 @@
     "founded": "1969",
     "employees": "26,000+",
     "bannerGradient": "from-red-600 via-red-700 to-neutral-900"
+  },
+  {
+    "id": "zscaler",
+    "name": "Zscaler",
+    "platform": "greenhouse",
+    "platformId": "zscaler",
+    "logoUrl": "",
+    "about": "Zscaler is a cloud security company whose Zero Trust Exchange platform secures users, workloads and devices; Bengaluru is one of its largest engineering hubs.",
+    "websiteUrl": "https://www.zscaler.com/careers",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2007",
+    "employees": "7,000+",
+    "bannerGradient": "from-blue-600 via-sky-600 to-cyan-700"
+  },
+  {
+    "id": "purestorage",
+    "name": "Pure Storage",
+    "platform": "greenhouse",
+    "platformId": "purestorage",
+    "logoUrl": "",
+    "about": "Pure Storage builds all-flash data storage hardware and software for enterprises and cloud providers, with a large R&D centre in Bengaluru.",
+    "websiteUrl": "https://www.purestorage.com/company/careers.html",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2009",
+    "employees": "5,000+",
+    "bannerGradient": "from-orange-500 via-orange-600 to-neutral-800"
+  },
+  {
+    "id": "sigmoid",
+    "name": "Sigmoid",
+    "platform": "greenhouse",
+    "platformId": "sigmoid",
+    "logoUrl": "",
+    "about": "Sigmoid is a data engineering and AI services company that builds analytics platforms for global enterprises.",
+    "websiteUrl": "https://www.sigmoid.com/careers/",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2013",
+    "employees": "1,000+",
+    "bannerGradient": "from-indigo-600 via-violet-600 to-purple-700"
+  },
+  {
+    "id": "rubrik",
+    "name": "Rubrik",
+    "platform": "greenhouse",
+    "platformId": "rubrik",
+    "logoUrl": "",
+    "about": "Rubrik is a data security company providing backup, recovery and cyber resilience across enterprise, cloud and SaaS data.",
+    "websiteUrl": "https://www.rubrik.com/company/careers",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2014",
+    "employees": "3,000+",
+    "bannerGradient": "from-teal-600 via-cyan-700 to-slate-800"
+  },
+  {
+    "id": "highradius",
+    "name": "HighRadius",
+    "platform": "greenhouse",
+    "platformId": "highradius",
+    "logoUrl": "",
+    "about": "HighRadius builds AI-powered finance software that automates order-to-cash, treasury and record-to-report for enterprises.",
+    "websiteUrl": "https://www.highradius.com/careers/",
+    "headquarters": "Hyderabad, Telangana",
+    "founded": "2006",
+    "employees": "2,000+",
+    "bannerGradient": "from-blue-700 via-indigo-700 to-slate-900"
+  },
+  {
+    "id": "zetaglobal",
+    "name": "Zeta Global",
+    "platform": "greenhouse",
+    "platformId": "zetaglobal",
+    "logoUrl": "",
+    "about": "Zeta Global is a data-driven marketing technology company whose AI platform helps brands acquire, grow and retain customers.",
+    "websiteUrl": "https://zetaglobal.com/careers/",
+    "headquarters": "Hyderabad, Telangana",
+    "founded": "2007",
+    "employees": "2,000+",
+    "bannerGradient": "from-slate-700 via-slate-800 to-neutral-900"
+  },
+  {
+    "id": "zeta",
+    "name": "Zeta",
+    "platform": "lever",
+    "platformId": "zeta",
+    "logoUrl": "",
+    "about": "Zeta is a Bengaluru-based banking technology company building a cloud-native, API-first platform for issuing credit, debit and prepaid cards.",
+    "websiteUrl": "https://www.zeta.tech/in/careers/",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2015",
+    "employees": "1,000+",
+    "bannerGradient": "from-violet-600 via-fuchsia-600 to-pink-600"
+  },
+  {
+    "id": "fivetran",
+    "name": "Fivetran",
+    "platform": "greenhouse",
+    "platformId": "fivetran",
+    "logoUrl": "",
+    "about": "Fivetran provides automated data movement, syncing data from hundreds of sources into cloud data warehouses and lakes.",
+    "websiteUrl": "https://www.fivetran.com/careers",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2012",
+    "employees": "1,000+",
+    "bannerGradient": "from-blue-500 via-blue-600 to-indigo-700"
+  },
+  {
+    "id": "hackerrank",
+    "name": "HackerRank",
+    "platform": "greenhouse",
+    "platformId": "hackerrank",
+    "logoUrl": "",
+    "about": "HackerRank is a developer skills platform that companies use to assess and hire software engineers.",
+    "websiteUrl": "https://www.hackerrank.com/careers/",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2009",
+    "employees": "500+",
+    "bannerGradient": "from-emerald-600 via-green-700 to-neutral-900"
+  },
+  {
+    "id": "mindtickle",
+    "name": "Mindtickle",
+    "platform": "lever",
+    "platformId": "mindtickle",
+    "logoUrl": "",
+    "about": "Mindtickle is a revenue enablement platform that helps sales teams train, coach and improve performance.",
+    "websiteUrl": "https://www.mindtickle.com/careers/",
+    "headquarters": "Pune, Maharashtra",
+    "founded": "2011",
+    "employees": "500+",
+    "bannerGradient": "from-purple-600 via-violet-700 to-indigo-800"
+  },
+  {
+    "id": "nielseniq",
+    "name": "NielsenIQ",
+    "platform": "smartrecruiters",
+    "platformId": "NielsenIQ",
+    "logoUrl": "",
+    "about": "NielsenIQ (NIQ) is a consumer intelligence company measuring retail sales and consumer behaviour in 90+ countries, with large technology and data teams in India.",
+    "websiteUrl": "https://nielseniq.com/global/en/careers/",
+    "headquarters": "Pune, Maharashtra",
+    "founded": "1923",
+    "employees": "30,000+",
+    "bannerGradient": "from-sky-600 via-blue-700 to-indigo-800"
+  },
+  {
+    "id": "experian",
+    "name": "Experian",
+    "platform": "smartrecruiters",
+    "platformId": "Experian",
+    "logoUrl": "",
+    "about": "Experian is a global data and technology company best known for credit reporting, analytics and fraud prevention.",
+    "websiteUrl": "https://www.experian.com/careers",
+    "headquarters": "Hyderabad, Telangana",
+    "founded": "1996",
+    "employees": "20,000+",
+    "bannerGradient": "from-blue-800 via-indigo-700 to-fuchsia-700"
+  },
+  {
+    "id": "bosch",
+    "name": "Bosch",
+    "platform": "smartrecruiters",
+    "platformId": "BoschGroup",
+    "logoUrl": "",
+    "about": "Bosch is a global engineering and technology company; in India its software teams (Bosch Global Software Technologies) build embedded, automotive, cloud and enterprise software.",
+    "websiteUrl": "https://www.bosch.in/careers/",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "1886",
+    "employees": "400,000+",
+    "bannerGradient": "from-red-600 via-rose-700 to-slate-800"
+  },
+  {
+    "id": "continental",
+    "name": "Continental",
+    "platform": "smartrecruiters",
+    "platformId": "Continental",
+    "logoUrl": "",
+    "about": "Continental is a German automotive technology company; its Bengaluru technical centre works on automotive software, electronics and connectivity.",
+    "websiteUrl": "https://www.continental.com/en/career/",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "1871",
+    "employees": "100,000+",
+    "bannerGradient": "from-amber-500 via-orange-600 to-neutral-900"
+  },
+  {
+    "id": "toast",
+    "name": "Toast",
+    "platform": "greenhouse",
+    "platformId": "toast",
+    "logoUrl": "",
+    "about": "Toast is a cloud-based point-of-sale and restaurant management platform used by restaurants of all sizes.",
+    "websiteUrl": "https://careers.toasttab.com/",
+    "headquarters": "Chennai, Tamil Nadu",
+    "founded": "2011",
+    "employees": "5,000+",
+    "bannerGradient": "from-orange-500 via-red-500 to-rose-600"
+  },
+  {
+    "id": "twilio",
+    "name": "Twilio",
+    "platform": "greenhouse",
+    "platformId": "twilio",
+    "logoUrl": "",
+    "about": "Twilio is a customer engagement platform whose APIs let developers add messaging, voice, video and email to their applications.",
+    "websiteUrl": "https://www.twilio.com/en-us/company/jobs",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2008",
+    "employees": "5,000+",
+    "bannerGradient": "from-red-600 via-rose-600 to-pink-700"
+  },
+  {
+    "id": "sumologic",
+    "name": "Sumo Logic",
+    "platform": "greenhouse",
+    "platformId": "sumologic",
+    "logoUrl": "",
+    "about": "Sumo Logic is a cloud-native log analytics and security platform for monitoring and troubleshooting modern applications.",
+    "websiteUrl": "https://www.sumologic.com/company/careers/",
+    "headquarters": "Noida, Uttar Pradesh",
+    "founded": "2010",
+    "employees": "500+",
+    "bannerGradient": "from-blue-700 via-sky-700 to-cyan-800"
+  },
+  {
+    "id": "fampay",
+    "name": "FamPay",
+    "platform": "lever",
+    "platformId": "fampay",
+    "logoUrl": "",
+    "about": "FamPay is a Bengaluru-based fintech building payments and banking products for teenagers and young adults in India.",
+    "websiteUrl": "https://fampay.in/careers",
+    "headquarters": "Bengaluru, Karnataka",
+    "founded": "2019",
+    "employees": "100+",
+    "bannerGradient": "from-yellow-500 via-amber-500 to-orange-600"
   }
 ]

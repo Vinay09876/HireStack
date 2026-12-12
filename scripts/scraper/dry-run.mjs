@@ -99,9 +99,10 @@ async function dryRunCompany(supabase, company, existingCompanyIds, runStartedAt
     return report;
   }
 
-  const { indiaCount, jobs } = prepareJobs(company, rawJobs, runStartedAt);
+  const { indiaCount, techCount, jobs } = prepareJobs(company, rawJobs, runStartedAt);
   report.rawJobs = rawJobs.length;
   report.indiaJobs = indiaCount;
+  report.techJobs = techCount;
   report.wouldUpsert = jobs.length;
 
   // Rows the real upsert would reject on the jobs table's NOT NULL columns.
@@ -129,7 +130,7 @@ async function dryRunCompany(supabase, company, existingCompanyIds, runStartedAt
   report.newJobs = jobs.filter((j) => !existingById.has(j.id)).length;
   report.reactivated = jobs.filter((j) => existingById.get(j.id) === false).length;
 
-  if (jobs.length === 0) {
+  if (indiaCount === 0) {
     // Mirrors index.mjs: 0 India jobs never deactivates anything.
     report.skippedZeroJobs = true;
     if (active.length > 0) {

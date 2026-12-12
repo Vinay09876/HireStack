@@ -1,7 +1,7 @@
 // Fetch + normalize logic shared by the real scraper (index.mjs) and the
 // read-only dry run (dry-run.mjs), so the dry run reports exactly what a real
 // run would upsert. Nothing in this module talks to Supabase.
-import { isIndiaJob, normalizeJob } from './normalize.mjs';
+import { isIndiaJob, isTechJob, normalizeJob } from './normalize.mjs';
 import { runWithCompanyContext } from './run-context.mjs';
 
 // Every failure is tagged with what kind of operation failed, so the run can
@@ -89,11 +89,17 @@ export function evaluateRun(results) {
   return { ok: reasons.length === 0, reasons, fetchFailures, fatal, systemic };
 }
 
-// India-filters, normalizes and de-dupes a company's raw jobs into the exact
-// rows a real run upserts.
+// Filters a company's raw jobs to India-based tech roles, then normalizes and
+// de-dupes them into the exact rows a real run upserts.
+//
+// indiaCount (India jobs before the tech filter) is what the zero-jobs
+// safeguard checks: a company whose India openings are all non-tech (e.g.
+// sales-only) was still fetched fine, so its old listings must still be
+// deactivated.
 export function prepareJobs(company, rawJobs, runStartedAt) {
   const indiaJobs = rawJobs.filter(isIndiaJob);
-  const normalizedWithDupes = indiaJobs.map((raw) => ({
+  const techJobs = indiaJobs.filter((job) => isTechJob(job, { defaultTech: !!company.itServices }));
+  const normalizedWithDupes = techJobs.map((raw) => ({
     ...normalizeJob(company, raw),
     last_seen_at: runStartedAt,
   }));
@@ -108,5 +114,5 @@ export function prepareJobs(company, rawJobs, runStartedAt) {
     return true;
   });
 
-  return { indiaCount: indiaJobs.length, jobs };
+  return { indiaCount: indiaJobs.length, techCount: techJobs.length, jobs };
 }
