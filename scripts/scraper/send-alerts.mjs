@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import dotenv from 'dotenv';
+import { matchJobsToAlert } from '../../shared/job-match.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: join(__dirname, '.env') });
@@ -9,72 +10,44 @@ dotenv.config({ path: join(__dirname, '.env') });
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const RESEND_API_KEY = process.env.RESEND_API_KEY;
-const ALERT_FROM_EMAIL = process.env.ALERT_FROM_EMAIL || 'HireStack Alerts <onboarding@resend.dev>';
-const SITE_URL = process.env.SITE_URL || 'https://hirestack.vercel.app';
+// Must be an address on a domain verified in Resend (vinaycode.com).
+const ALERT_FROM_EMAIL = process.env.ALERT_FROM_EMAIL || 'HireStack Alerts <alerts@vinaycode.com>';
+const SITE_URL = (process.env.SITE_URL || 'https://hirestack.vinaycode.com').replace(/\/+$/, '');
+
+// Jobs first seen within this window (and not emailed to the user before)
+// are candidates, so a missed or failed daily run doesn't lose matches.
+const NEW_JOB_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+// Most jobs listed in one email; the rest are on the Job Alerts page.
+const MAX_JOBS_PER_EMAIL = 20;
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variables.');
   process.exit(1);
 }
 if (!RESEND_API_KEY) {
-  console.error('Missing RESEND_API_KEY environment variable.');
-  process.exit(1);
+  // Not configured yet: skip without failing the scheduled workflow.
+  console.log('::warning::RESEND_API_KEY is not set - job alert emails are not being sent.');
+  process.exit(0);
 }
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-// Approximate year ranges for the 4 experience_level categories that exist
-// in the jobs table - there's no real structured "years required" field,
-// so this is the same mapping already agreed for the matching feature.
-const EXPERIENCE_RANGES = {
-  Entry: [0, 2],
-  Mid: [2, 5],
-  Senior: [5, 9],
-  Lead: [8, 99],
-};
+const escapeHtml = (text) =>
+  String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-function rangesOverlap([aMin, aMax], [bMin, bMax]) {
-  return aMin <= bMax && bMin <= aMax;
-}
-
-function roleMatches(userRole, job) {
-  const needle = userRole.trim().toLowerCase();
-  if (!needle) return false;
-  return job.title.toLowerCase().includes(needle);
-}
-
-function countMatchingSkills(userSkills, job) {
-  const haystack = `${job.title} ${job.description || ''}`.toLowerCase();
-  return userSkills.filter((skill) => haystack.includes(skill.toLowerCase())).length;
-}
-
-function jobMatchesAlert(alert, job) {
-  if (!roleMatches(alert.role, job)) return false;
-
-  const matchingSkills = countMatchingSkills(alert.skills, job);
-  if (matchingSkills < 3) return false;
-
-  const userRange = EXPERIENCE_RANGES[alert.experience_level];
-  const jobRange = EXPERIENCE_RANGES[job.experience_level];
-  if (!userRange || !jobRange) return false;
-  if (!rangesOverlap(userRange, jobRange)) return false;
-
-  return true;
-}
-
-function renderEmailHtml({ name, matches }) {
+function renderEmailHtml({ name, matches, totalMatches }) {
   const rows = matches
     .map(
-      (job) => `
+      ({ job }) => `
       <tr>
         <td style="padding:16px 0;border-bottom:1px solid #e2e8f0;">
-          <a href="${SITE_URL}/jobs/${job.id}" style="font-size:15px;font-weight:700;color:#4338ca;text-decoration:none;">
-            ${job.title}
+          <a href="${SITE_URL}/jobs/${encodeURIComponent(job.id)}" style="font-size:15px;font-weight:700;color:#4338ca;text-decoration:none;">
+            ${escapeHtml(job.title)}
           </a>
           <div style="font-size:13px;color:#64748b;margin-top:4px;">
-            ${job.company_name} &middot; ${job.location} &middot; ${job.experience_level}
+            ${escapeHtml(job.company_name)} &middot; ${escapeHtml(job.location)} &middot; ${escapeHtml(job.experience_level)}
           </div>
-          <a href="${SITE_URL}/jobs/${job.id}" style="display:inline-block;margin-top:10px;font-size:12px;font-weight:600;color:#ffffff;background:#4f46e5;padding:8px 14px;border-radius:8px;text-decoration:none;">
+          <a href="${SITE_URL}/jobs/${encodeURIComponent(job.id)}" style="display:inline-block;margin-top:10px;font-size:12px;font-weight:600;color:#ffffff;background:#4f46e5;padding:8px 14px;border-radius:8px;text-decoration:none;">
             View job on HireStack &rarr;
           </a>
         </td>
@@ -87,13 +60,18 @@ function renderEmailHtml({ name, matches }) {
     <div style="padding:24px 0;">
       <span style="font-size:20px;font-weight:800;color:#0f172a;">Hire<span style="color:#4f46e5;">Stack</span></span>
     </div>
-    <h1 style="font-size:18px;margin:0 0 8px;">Hi ${name || 'there'}, we found ${matches.length} new match${matches.length === 1 ? '' : 'es'} for you</h1>
+    <h1 style="font-size:18px;margin:0 0 8px;">Hi ${escapeHtml(name || 'there')}, we found ${totalMatches} new match${totalMatches === 1 ? '' : 'es'} for you</h1>
     <p style="font-size:13px;color:#475569;line-height:1.6;margin:0 0 8px;">
-      Based on your saved job alert preferences, here ${matches.length === 1 ? 'is a role' : 'are roles'} posted in the last day that fit what you're looking for.
+      Based on your job alert, here ${totalMatches === 1 ? 'is a newly posted role' : 'are newly posted roles'} that fit what you're looking for.
     </p>
     <table style="width:100%;border-collapse:collapse;margin-top:8px;">
       ${rows}
     </table>
+    ${
+      totalMatches > matches.length
+        ? `<p style="font-size:13px;margin-top:16px;"><a href="${SITE_URL}/job-alerts" style="color:#4f46e5;font-weight:600;">See all ${totalMatches} matches on HireStack &rarr;</a></p>`
+        : ''
+    }
     <p style="font-size:11px;color:#94a3b8;margin-top:28px;line-height:1.6;">
       You're receiving this because you set up a job alert on HireStack. Manage or turn off your alert anytime from
       <a href="${SITE_URL}/job-alerts" style="color:#4f46e5;">your job alerts page</a>.
@@ -126,38 +104,29 @@ async function main() {
   }
   console.log(`Loaded ${alerts.length} saved job alert(s).`);
 
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  console.log(`Loading jobs created since ${since}...`);
-  // Supabase caps a single select() at 1000 rows, so page through all
-  // matching jobs rather than silently truncating the result.
+  const since = new Date(Date.now() - NEW_JOB_WINDOW_MS).toISOString();
+  console.log(`Loading jobs first seen since ${since}...`);
+  // job_listings (active jobs only) has the company name and the same
+  // search_text the website's Job Alerts page matches against. PostgREST caps
+  // a select at 1000 rows, so page through with a stable order.
   const PAGE_SIZE = 1000;
   const newJobs = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await supabase
-      .from('jobs')
-      .select('id, title, description, company_id, location, experience_level, is_active, created_at')
-      .eq('is_active', true)
+      .from('job_listings')
+      .select('id, title, company_name, location, experience_level, search_text, created_at')
       .gte('created_at', since)
+      .order('id')
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(`Failed to load new jobs: ${error.message}`);
-    newJobs.push(...(data || []));
+    newJobs.push(...(data || []).map((job) => ({ ...job, text: job.search_text })));
     if (!data || data.length < PAGE_SIZE) break;
   }
   if (newJobs.length === 0) {
-    console.log('No new jobs in the last 24 hours. Nothing to do.');
+    console.log('No new jobs in the window. Nothing to do.');
     return;
   }
-  console.log(`Loaded ${newJobs.length} job(s) posted in the last 24 hours.`);
-
-  const { data: companyRows, error: companyError } = await supabase
-    .from('companies')
-    .select('id, name');
-  if (companyError) throw new Error(`Failed to load companies: ${companyError.message}`);
-  const companyNameById = new Map((companyRows || []).map((c) => [c.id, c.name]));
-  const jobsWithCompany = newJobs.map((job) => ({
-    ...job,
-    company_name: companyNameById.get(job.company_id) || job.company_id,
-  }));
+  console.log(`Loaded ${newJobs.length} new job(s).`);
 
   const { data: userRows, error: usersError } = await supabase.auth.admin.listUsers({ perPage: 1000 });
   if (usersError) throw new Error(`Failed to load users: ${usersError.message}`);
@@ -169,7 +138,7 @@ async function main() {
     const user = userById.get(alert.user_id);
     if (!user || !user.email) continue;
 
-    const candidateMatches = jobsWithCompany.filter((job) => jobMatchesAlert(alert, job));
+    const candidateMatches = matchJobsToAlert(alert, newJobs);
     if (candidateMatches.length === 0) continue;
 
     // Filter out jobs we've already emailed this user (avoid duplicates
@@ -180,31 +149,35 @@ async function main() {
       .eq('user_id', alert.user_id)
       .in(
         'job_id',
-        candidateMatches.map((j) => j.id)
+        candidateMatches.map((m) => m.job.id)
       );
     if (alreadySentError) {
       console.error(`Failed to check job_alert_sent for user ${alert.user_id}: ${alreadySentError.message}`);
       continue;
     }
     const alreadySentIds = new Set((alreadySentRows || []).map((r) => r.job_id));
-    const matches = candidateMatches.filter((job) => !alreadySentIds.has(job.id));
-    if (matches.length === 0) continue;
+    // Best matches first (matchJobsToAlert's order).
+    const unsent = candidateMatches.filter((m) => !alreadySentIds.has(m.job.id));
+    if (unsent.length === 0) continue;
+    const matches = unsent.slice(0, MAX_JOBS_PER_EMAIL);
 
     const name = user.user_metadata?.full_name || user.email.split('@')[0];
-    const html = renderEmailHtml({ name, matches });
+    const html = renderEmailHtml({ name, matches, totalMatches: unsent.length });
 
     try {
-      await sendEmail(user.email, `${matches.length} new job match${matches.length === 1 ? '' : 'es'} on HireStack`, html);
+      await sendEmail(user.email, `${unsent.length} new job match${unsent.length === 1 ? '' : 'es'} on HireStack`, html);
       emailsSent += 1;
 
-      const sentRows = matches.map((job) => ({ user_id: alert.user_id, job_id: job.id }));
+      // Every match counts as sent (the ones past the email cap are listed on
+      // the Job Alerts page), so the next email only has newer jobs.
+      const sentRows = unsent.map((m) => ({ user_id: alert.user_id, job_id: m.job.id }));
       const { error: insertError } = await supabase.from('job_alert_sent').insert(sentRows);
       if (insertError) {
         console.error(`Failed to record job_alert_sent for user ${alert.user_id}: ${insertError.message}`);
       }
-      console.log(`Sent ${matches.length} match(es) to ${user.email}`);
+      console.log(`Sent ${unsent.length} match(es) to user ${alert.user_id}`);
     } catch (err) {
-      console.error(`Failed to send email to ${user.email}:`, err instanceof Error ? err.message : err);
+      console.error(`Failed to send email to user ${alert.user_id}:`, err instanceof Error ? err.message : err);
     }
   }
 

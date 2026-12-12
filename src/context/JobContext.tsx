@@ -34,6 +34,7 @@ interface JobContextType {
   logout: () => void;
   jobAlert: JobAlert | null;
   saveJobAlert: (alert: JobAlert) => Promise<{ error?: string }>;
+  deleteJobAlert: () => Promise<{ error?: string }>;
 }
 
 const emptyProfile: UserProfile = {
@@ -343,6 +344,20 @@ export const JobProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return {};
   };
 
+  // Turns alerts off: with no job_alerts row the daily email skips the user.
+  const deleteJobAlert = async () => {
+    if (!currentUser) return { error: 'You must be logged in.' };
+    const previous = jobAlert;
+    setJobAlert(null);
+    const { error } = await supabase.from('job_alerts').delete().eq('user_id', currentUser.id);
+    if (error) {
+      console.error('Failed to delete job alert:', error.message);
+      setJobAlert(previous);
+      return { error: error.message };
+    }
+    return {};
+  };
+
   return (
     <JobContext.Provider
       value={{
@@ -366,6 +381,7 @@ export const JobProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logout,
         jobAlert,
         saveJobAlert,
+        deleteJobAlert,
       }}
     >
       {children}

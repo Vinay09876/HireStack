@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, Sparkles, X, CheckCircle2, Mail } from 'lucide-react';
+import { Bell, Sparkles, X, CheckCircle2, Mail, BellOff, Briefcase } from 'lucide-react';
 import { useJob } from '../context/JobContext';
-import { ExperienceLevel } from '../types';
+import { ExperienceLevel, JobAlert } from '../types';
+import { JobCard } from '../components/JobCard';
+import { AlertMatch, fetchAlertMatches } from '../lib/jobsApi';
 
 const EXPERIENCE_OPTIONS: { value: ExperienceLevel; label: string }[] = [
   { value: 'Entry', label: 'Entry (0-2 years)' },
@@ -34,39 +36,8 @@ const SKILL_SUGGESTIONS = [
   'Machine Learning',
 ];
 
-// Job alerts need a verified email-sending domain to actually deliver
-// digests to real users, which isn't set up yet - show a simple "coming
-// soon" notice instead of a half-working feature until that's ready.
-const JOB_ALERTS_UNDER_MAINTENANCE = true;
-
-const JobAlertsMaintenanceNotice: React.FC = () => (
-  <div className="min-h-[70vh] bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-16 transition-colors flex items-center">
-    <div className="max-w-xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-      <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center mx-auto mb-6 shadow-md">
-        <Bell className="w-7 h-7" />
-      </div>
-      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800/80 text-amber-700 dark:text-amber-300 text-xs font-semibold mb-4">
-        <Sparkles className="w-3.5 h-3.5" />
-        <span>Coming Soon</span>
-      </div>
-      <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white mb-3">
-        Job Alerts are still being built
-      </h1>
-      <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-md mx-auto">
-        We're working on this feature right now. Once it's ready, you'll be able to set your role, skills, and
-        experience here and get an email whenever a matching job is posted. Check back soon!
-      </p>
-    </div>
-  </div>
-);
-
 export const JobAlertsPage: React.FC = () => {
-  const { currentUser, jobAlert, saveJobAlert } = useJob();
-
-  if (JOB_ALERTS_UNDER_MAINTENANCE) {
-    return <JobAlertsMaintenanceNotice />;
-  }
-
+  const { currentUser, jobAlert, saveJobAlert, deleteJobAlert } = useJob();
   const [role, setRole] = useState('');
   const [skills, setSkills] = useState<string[]>([]);
   const [skillInput, setSkillInput] = useState('');
@@ -133,6 +104,23 @@ export const JobAlertsPage: React.FC = () => {
     }
   };
 
+  const [turningOff, setTurningOff] = useState(false);
+  const handleTurnOff = async () => {
+    if (!window.confirm('Turn off your job alert? You will stop receiving the daily email.')) return;
+    setError(null);
+    setSuccess(false);
+    setTurningOff(true);
+    const { error: deleteError } = await deleteJobAlert();
+    setTurningOff(false);
+    if (deleteError) {
+      setError(deleteError);
+    } else {
+      setRole('');
+      setSkills([]);
+      setExperienceLevel('Mid');
+    }
+  };
+
   if (!currentUser) {
     return (
       <div className="min-h-[70vh] bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-16 transition-colors">
@@ -149,7 +137,7 @@ export const JobAlertsPage: React.FC = () => {
           </h1>
           <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-xl mx-auto mb-8">
             Tell us the role, skills, and experience level you're targeting. Every day, we'll scan
-            newly posted openings from 60+ top tech companies and email you only the ones that
+            newly posted openings from 75+ top tech companies and email you only the ones that
             genuinely match — no noise, no spam.
           </p>
 
@@ -314,7 +302,7 @@ export const JobAlertsPage: React.FC = () => {
           {success && (
             <p className="text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-xl px-4 py-2.5 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              Your job alert preferences are saved. We'll email you daily with new matches.
+              Your job alert is saved. We'll email you once a day when new matching jobs are posted.
             </p>
           )}
 
@@ -325,8 +313,93 @@ export const JobAlertsPage: React.FC = () => {
           >
             {saving ? 'Saving...' : jobAlert ? 'Update Alert Preferences' : 'Save Alert Preferences'}
           </button>
+
+          {jobAlert && (
+            <button
+              type="button"
+              onClick={handleTurnOff}
+              disabled={turningOff}
+              className="w-full flex items-center justify-center gap-2 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-50 transition-colors"
+            >
+              <BellOff className="w-3.5 h-3.5" />
+              {turningOff ? 'Turning off...' : 'Turn off job alerts'}
+            </button>
+          )}
         </form>
+
+        {jobAlert && <AlertMatches alert={jobAlert} />}
       </div>
     </div>
+  );
+};
+
+// The open jobs the saved alert matches right now (same rules as the email).
+const AlertMatches: React.FC<{ alert: JobAlert }> = ({ alert }) => {
+  const [state, setState] = useState<
+    { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; matches: AlertMatch[]; total: number }
+  >({ status: 'loading' });
+  const alertKey = JSON.stringify(alert);
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ status: 'loading' });
+    fetchAlertMatches(alert)
+      .then(({ matches, total }) => !cancelled && setState({ status: 'done', matches, total }))
+      .catch((err) => !cancelled && setState({ status: 'error', message: err instanceof Error ? err.message : 'Failed to load matches.' }));
+    return () => {
+      cancelled = true;
+    };
+    // alertKey covers every field of `alert`.
+  }, [alertKey]);
+
+  return (
+    <section className="mt-10">
+      <h2 className="text-lg font-bold text-slate-900 dark:text-white">Jobs matching your alert right now</h2>
+      <p className="mt-1 mb-4 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+        Open roles that fit your target role, skills and experience. The daily email only includes ones posted since
+        your last email.
+      </p>
+
+      {state.status === 'loading' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          Finding matching jobs...
+        </div>
+      )}
+      {state.status === 'error' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-rose-600 dark:text-rose-400">
+          {state.message}
+        </div>
+      )}
+      {state.status === 'done' && state.matches.length === 0 && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center">
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-3">
+            <Briefcase className="w-5 h-5" />
+          </div>
+          <p className="text-sm font-semibold text-slate-900 dark:text-white mb-1">No open jobs match yet</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto leading-relaxed">
+            We'll email you as soon as one is posted. A broader role (e.g. "Software Engineer") or more skills will
+            match more jobs.
+          </p>
+        </div>
+      )}
+      {state.status === 'done' && state.matches.length > 0 && (
+        <>
+          <p className="mb-3 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            {state.total} matching job{state.total === 1 ? '' : 's'}
+            {state.total > state.matches.length && ` · showing the best ${state.matches.length}`}
+          </p>
+          <div className="space-y-3.5">
+            {state.matches.map((m) => (
+              <div key={m.job.id}>
+                <JobCard job={m.job} variant="list" />
+                <p className="mt-1.5 ml-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {m.roleInTitle ? 'Matches your role' : 'Matches your skills'} · skills: {m.matchedSkills.join(', ')}
+                </p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   );
 };

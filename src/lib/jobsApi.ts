@@ -3,8 +3,9 @@
 // jobs/companies RLS policies apply as for direct table reads), and every
 // multi-row query has a deterministic order ending in `id`.
 import { supabase } from './supabase';
-import type { ExperienceLevel, FilterState, Job, JobType } from '../types';
+import type { ExperienceLevel, FilterState, Job, JobAlert, JobType } from '../types';
 import { keywordPatterns } from './keywordSearch';
+import { alertPatternBodies, compatibleExperienceLevels, matchJobsToAlert } from '../../shared/job-match.mjs';
 
 export type SortOption = 'recent' | 'relevance';
 
@@ -375,4 +376,58 @@ export async function fetchJobLocations(): Promise<string[]> {
   }
   // Same ordering as the previous client-side Array.prototype.sort().
   return locations.sort();
+}
+
+export interface AlertMatch {
+  job: Job;
+  roleInTitle: boolean;
+  matchedSkills: string[];
+}
+
+// Postgres word boundaries (same as keywordSearch.ts).
+const pgWholeWord = (body: string) => `(?:^|[^[:alnum:]])${body}(?:$|[^[:alnum:]])`;
+
+/**
+ * Open jobs that match a job alert, best first - the same rules as the daily
+ * alert email (shared/job-match.mjs). A match needs the target role or a
+ * skill in the job title, so the database pre-filters on titles (cheap) and
+ * the full rules then run on that short list.
+ */
+export async function fetchAlertMatches(alert: JobAlert, limit = 50): Promise<{ matches: AlertMatch[]; total: number }> {
+  const { role, skills } = alertPatternBodies(alert);
+  const titleConditions = [
+    ...(role.length > 0 ? [`and(${role.map((b: string) => `title.imatch.${quoted(pgWholeWord(b))}`).join(',')})`] : []),
+    ...skills.map((s: { body: string }) => `title.imatch.${quoted(pgWholeWord(s.body))}`),
+  ];
+  const levels = compatibleExperienceLevels(alert.experienceLevel);
+  if (titleConditions.length === 0 || levels.length === 0) return { matches: [], total: 0 };
+
+  const candidates: (JobListingRow & { search_text: string })[] = [];
+  for (let from = 0; ; from += MAX_PAGE) {
+    const { data, error } = await sorted(
+      supabase
+        .from('job_listings')
+        .select(`${LIST_COLUMNS}, search_text`)
+        .in('experience_level', levels)
+        .or(titleConditions.join(',')),
+      'recent'
+    ).range(from, from + MAX_PAGE - 1);
+    if (error) fail('Failed to load matching jobs', error);
+    const rows = (data ?? []) as unknown as (JobListingRow & { search_text: string })[];
+    candidates.push(...rows);
+    if (rows.length < MAX_PAGE) break;
+  }
+
+  const ranked = matchJobsToAlert(
+    alert,
+    candidates.map((row) => ({ ...row, text: row.search_text }))
+  ) as { job: JobListingRow; roleInTitle: boolean; matchedSkills: string[] }[];
+  return {
+    total: ranked.length,
+    matches: ranked.slice(0, limit).map((m) => ({
+      job: mapJobListingRow(m.job),
+      roleInTitle: m.roleInTitle,
+      matchedSkills: m.matchedSkills,
+    })),
+  };
 }
