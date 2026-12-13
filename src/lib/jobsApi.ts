@@ -5,6 +5,7 @@
 import { supabase } from './supabase';
 import type { ExperienceLevel, FilterState, Job, JobAlert, JobType } from '../types';
 import { keywordPatterns } from './keywordSearch';
+import { bucketPattern, REMOTE } from '../../shared/job-taxonomy.mjs';
 import { alertPatternBodies, compatibleExperienceLevels, matchJobsToAlert } from '../../shared/job-match.mjs';
 
 export type SortOption = 'recent' | 'relevance';
@@ -12,7 +13,7 @@ export type SortOption = 'recent' | 'relevance';
 // Columns needed to render a job card / list row.
 const LIST_COLUMNS =
   'id, title, company_id, company_name, company_logo, location, job_type, experience_level, ' +
-  'description, salary_range, application_url, posted_date, department, is_remote';
+  'description, salary_range, application_url, posted_date, department, is_remote, created_at';
 // Job detail additionally needs the structured sections.
 const DETAIL_COLUMNS = `${LIST_COLUMNS}, responsibilities, requirements, qualifications`;
 
@@ -36,6 +37,7 @@ interface JobListingRow {
   posted_date: string | null;
   department: string | null;
   is_remote: boolean;
+  created_at?: string;
   responsibilities?: string[] | null;
   requirements?: string[] | null;
   qualifications?: string[] | null;
@@ -63,6 +65,7 @@ export function mapJobListingRow(row: JobListingRow): Job {
     isActive: true,
     department: row.department ?? undefined,
     isRemote: row.is_remote,
+    createdAt: row.created_at,
   };
 }
 
@@ -430,4 +433,30 @@ export async function fetchAlertMatches(alert: JobAlert, limit = 50): Promise<{ 
       matchedSkills: m.matchedSkills,
     })),
   };
+}
+
+/**
+ * A page of a city / role landing page's jobs (see shared/job-taxonomy.mjs):
+ * the same regexes the server-rendered page uses, run as Postgres `~*`.
+ */
+export async function fetchLandingJobs({
+  kind,
+  bucket,
+  page,
+  pageSize,
+}: {
+  kind: 'city' | 'role';
+  bucket: { slug: string; alts: string[] };
+  page: number;
+  pageSize: number;
+}): Promise<JobsPageResult> {
+  const pattern = bucketPattern(bucket.alts);
+  let query = supabase.from('job_listings').select(LIST_COLUMNS, { count: 'exact' });
+  if (kind === 'role') query = query.regexIMatch('title', pattern);
+  else if (bucket.slug === REMOTE.slug) query = query.or(`is_remote.is.true,location.imatch.${quoted(pattern)}`);
+  else query = query.regexIMatch('location', pattern);
+  const from = (page - 1) * pageSize;
+  const { data, error, count } = await sorted(query, 'recent').range(from, from + pageSize - 1);
+  if (error) fail('Failed to load jobs', error);
+  return { jobs: toJobs(data), total: count ?? 0 };
 }

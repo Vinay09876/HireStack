@@ -1,20 +1,25 @@
 // Per-route SEO metadata: titles, descriptions, canonicals, robots and
-// JSON-LD. Shared by the client head manager (src/seo/head.ts) and the
-// build-time prerender (src/entry-server.tsx + scripts/prerender.mjs), so the
-// initial HTML and the client-updated head always agree.
+// JSON-LD. The builders live in shared/seo.mjs (also used by the Vercel
+// functions in api/ and the build-time prerender); this module adds types and
+// the static route table used by the client head manager.
 import { matchPath } from 'react-router-dom';
 import type { Job } from '../types';
+import {
+  SITE_URL,
+  SITE_NAME,
+  LOGO_URL,
+  NOT_FOUND_META as SHARED_NOT_FOUND,
+  JOB_NOT_FOUND_META as SHARED_JOB_NOT_FOUND,
+  absoluteUrl,
+  breadcrumbs,
+  escapeHtml,
+  jobMeta as sharedJobMeta,
+  landingMeta as sharedLandingMeta,
+  serializeJsonLd,
+  truncate,
+} from '../../shared/seo.mjs';
 
-/** Production origin. Canonicals and sitemap URLs always point here. */
-export const SITE_URL = 'https://hirestack.vinaycode.com';
-export const SITE_NAME = 'HireStack';
-export const OG_IMAGE = {
-  url: `${SITE_URL}/og-image.jpg`,
-  width: 1200,
-  height: 630,
-  alt: 'HireStack: all top tech company jobs in one place',
-};
-const LOGO_URL = `${SITE_URL}/icon-512.png`;
+export { SITE_URL, SITE_NAME, absoluteUrl, escapeHtml, serializeJsonLd, truncate };
 
 export type JsonLd = Record<string, unknown>;
 
@@ -35,43 +40,6 @@ export interface CompanySeoInfo {
   name: string;
   about?: string;
   websiteUrl?: string;
-}
-
-export const absoluteUrl = (path: string) => `${SITE_URL}${path === '/' ? '/' : path}`;
-
-/** Shortens text to at most `max` chars at a word boundary. */
-export function truncate(text: string, max = 158): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (clean.length <= max) return clean;
-  const cut = clean.slice(0, max - 1);
-  const atWord = cut.slice(0, cut.lastIndexOf(' ') > max * 0.6 ? cut.lastIndexOf(' ') : cut.length);
-  return `${atWord.replace(/[\s,.;:–—-]+$/, '')}…`;
-}
-
-/**
- * JSON for an inline <script type="application/ld+json">. Escapes the
- * characters that could end the script element or break the HTML parser.
- */
-export function serializeJsonLd(data: unknown): string {
-  return JSON.stringify(data)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-}
-
-function breadcrumbs(items: { name: string; path: string }[]): JsonLd {
-  return {
-    '@context': 'https://schema.org',
-    '@type': 'BreadcrumbList',
-    itemListElement: items.map((item, i) => ({
-      '@type': 'ListItem',
-      position: i + 1,
-      name: item.name,
-      item: absoluteUrl(item.path),
-    })),
-  };
 }
 
 const HOME_DESCRIPTION =
@@ -159,18 +127,12 @@ const STATIC_META: Record<string, PageMeta> = {
   },
 };
 
-export const NOT_FOUND_META: PageMeta = {
-  title: 'Page Not Found | HireStack',
-  description: 'This page does not exist. Browse open tech jobs from top companies on HireStack.',
-  path: '/404',
-  noindex: true,
-};
+export const NOT_FOUND_META: PageMeta = SHARED_NOT_FOUND;
 
 /**
- * Initial head of the shared shell served for /jobs/:id and for companies
- * without a prerendered page. The page sets the real metadata once its data
- * loads; until then there is no canonical, so the shell can't be mistaken for
- * a duplicate of another URL.
+ * Initial head of the generic shells (job / company / landing templates).
+ * The page or the serving function sets the real metadata; until then there
+ * is no canonical, so a shell can't be mistaken for a duplicate of another URL.
  */
 export const SHELL_META: PageMeta = {
   title: 'HireStack: Tech Jobs from Top Companies',
@@ -186,7 +148,7 @@ export const STATIC_ROUTE_PATHS = Object.keys(STATIC_META);
 export const INDEXABLE_STATIC_PATHS = STATIC_ROUTE_PATHS.filter((p) => !STATIC_META[p].noindex);
 
 /** Routes whose metadata depends on loaded data; their pages set it. */
-const DYNAMIC_PATTERNS = ['/jobs/:id', '/companies/:id'];
+const DYNAMIC_PATTERNS = ['/jobs/:id', '/companies/:id', '/jobs/in/:slug', '/jobs/role/:slug'];
 
 export const isDynamicRoute = (pathname: string) =>
   DYNAMIC_PATTERNS.some((pattern) => matchPath(pattern, pathname) !== null);
@@ -223,91 +185,14 @@ export const COMPANY_NOT_FOUND_META: PageMeta = {
   title: 'Company Not Found | HireStack',
 };
 
-// ---- Jobs -----------------------------------------------------------------
+// ---- Jobs / landing pages ---------------------------------------------------
 
-const EMPLOYMENT_TYPE: Record<string, string> = {
-  'Full-time': 'FULL_TIME',
-  Internship: 'INTERN',
-  Contract: 'CONTRACTOR',
-};
+export const jobMeta = (job: Job, company?: CompanySeoInfo): PageMeta => sharedJobMeta(job, company) as PageMeta;
 
-/**
- * schema.org JobPosting built only from fields the page shows. Returns null
- * when a field Google requires (datePosted) is unknown, rather than guessing.
- */
-export function jobPostingJsonLd(job: Job, company?: CompanySeoInfo): JsonLd | null {
-  if (!job.postedDate || !job.title || !job.description || !job.location) return null;
-  const description = [
-    `<p>${escapeHtml(job.description.trim()).replace(/\s*\n\s*\n\s*/g, '</p><p>').replace(/\n/g, '<br>')}</p>`,
-    listSection('Key Responsibilities', job.responsibilities),
-    listSection('Core Requirements', job.requirements),
-    listSection('Preferred Qualifications', job.qualifications),
-  ].join('');
-  const address: JsonLd = { '@type': 'PostalAddress', addressLocality: job.location };
-  // Only state the country when the listing itself says so.
-  if (/\bindia\b/i.test(job.location)) address.addressCountry = 'IN';
+export const JOB_NOT_FOUND_META: PageMeta = SHARED_JOB_NOT_FOUND;
 
-  const posting: JsonLd = {
-    '@context': 'https://schema.org',
-    '@type': 'JobPosting',
-    title: job.title,
-    description,
-    datePosted: job.postedDate,
-    hiringOrganization: {
-      '@type': 'Organization',
-      name: job.companyName,
-      // No logo: the stored company images are generic placeholders, not logos.
-      ...(company?.websiteUrl ? { sameAs: company.websiteUrl } : {}),
-    },
-    jobLocation: { '@type': 'Place', address },
-    url: absoluteUrl(`/jobs/${encodeURIComponent(job.id)}`),
-    directApply: false,
-    identifier: { '@type': 'PropertyValue', name: job.companyName, value: job.id },
-  };
-  const employmentType = EMPLOYMENT_TYPE[job.jobType];
-  if (employmentType) posting.employmentType = employmentType;
-  return posting;
-}
-
-export function jobMeta(job: Job, company?: CompanySeoInfo): PageMeta {
-  const path = `/jobs/${encodeURIComponent(job.id)}`;
-  const posting = jobPostingJsonLd(job, company);
-  return {
-    title: truncate(`${job.title} at ${job.companyName}, ${job.location}`, 60 - ' | HireStack'.length) + ' | HireStack',
-    description: truncate(
-      `${job.companyName} is hiring a ${job.title} in ${job.location} (${job.jobType}, ${job.experienceLevel} level). ${job.description}`
-    ),
-    path,
-    ogType: 'article',
-    jsonLd: [
-      ...(posting ? [posting] : []),
-      breadcrumbs([
-        { name: 'Home', path: '/' },
-        { name: 'Jobs', path: '/jobs' },
-        { name: job.title, path },
-      ]),
-    ],
-  };
-}
-
-export const JOB_NOT_FOUND_META: PageMeta = {
-  ...NOT_FOUND_META,
-  title: 'Job Not Found | HireStack',
-  description: 'This job may have been filled or expired. Browse other open tech jobs on HireStack.',
-};
-
-// ---- helpers --------------------------------------------------------------
-
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function listSection(heading: string, items?: string[]): string {
-  if (!items || items.length === 0) return '';
-  return `<h3>${heading}</h3><ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`;
-}
+export const landingMeta = (
+  kind: 'city' | 'role',
+  bucket: unknown,
+  stats: { total: number; companies: string[]; jobs: { id: string; title: string }[] }
+): PageMeta => sharedLandingMeta(kind, bucket, stats) as PageMeta;

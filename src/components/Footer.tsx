@@ -2,6 +2,14 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Briefcase, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useJob } from '../context/JobContext';
+import { CITIES, REMOTE, ROLES, cityPath, rolePath } from '../../shared/job-taxonomy.mjs';
+
+// Sitewide hub for the city / role landing pages.
+const CITY_LINKS = [...CITIES, REMOTE].map((c) => ({
+  to: cityPath(c),
+  label: c.slug === REMOTE.slug ? 'Remote' : c.name,
+}));
+const ROLE_LINKS = ROLES.slice(0, 14).map((r) => ({ to: rolePath(r), label: r.name }));
 
 export const Footer: React.FC = () => {
   const { companies } = useJob();
@@ -100,6 +108,38 @@ export const Footer: React.FC = () => {
               </Link>
             </div>
           </div>
+        </div>
+
+        {/* Browse by city / role (links to the landing pages) */}
+        <div className="pt-8 mb-8 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+          <nav aria-label="Jobs by city">
+            <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wider mb-3">
+              Jobs by City
+            </h4>
+            <ul className="flex flex-wrap gap-x-4 gap-y-2">
+              {CITY_LINKS.map((l) => (
+                <li key={l.to}>
+                  <Link to={l.to} className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                    {l.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <nav aria-label="Jobs by role">
+            <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wider mb-3">
+              Jobs by Role
+            </h4>
+            <ul className="flex flex-wrap gap-x-4 gap-y-2">
+              {ROLE_LINKS.map((l) => (
+                <li key={l.to}>
+                  <Link to={l.to} className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                    {l.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
         </div>
 
         {/* Bottom copyright */}

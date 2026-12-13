@@ -9,7 +9,12 @@
     { "source": "/forgot-password", "destination": "/forgot-password/index.html" },
     { "source": "/reset-password", "destination": "/reset-password/index.html" },
     { "source": "/dashboard", "destination": "/dashboard/index.html" },
-    { "source": "/jobs/:id", "destination": "/job-detail.html" },
+    { "source": "/sitemap.xml", "destination": "/api/sitemap?type=index" },
+    { "source": "/sitemap-jobs.xml", "destination": "/api/sitemap?type=jobs" },
+    { "source": "/sitemap-landing.xml", "destination": "/api/sitemap?type=landing" },
+    { "source": "/jobs/in/:slug", "destination": "/api/landing?kind=city&slug=:slug" },
+    { "source": "/jobs/role/:slug", "destination": "/api/landing?kind=role&slug=:slug" },
+    { "source": "/jobs/:id", "destination": "/api/job?id=:id" },
     { "source": "/companies/:id", "destination": "/company-detail.html" }
   ],
   "headers": [

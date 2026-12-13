@@ -1,7 +1,13 @@
 // Post-build prerender: turns the single SPA index.html into one static HTML
 // file per public route, each with its own <title>, description, canonical,
 // Open Graph / Twitter tags and JSON-LD, plus the route's initial markup
-// rendered with react-dom/server. Also writes sitemap.xml.
+// rendered with react-dom/server. Also writes sitemap-pages.xml.
+//
+// /sitemap.xml itself (a sitemap index) and the job / landing sitemaps are
+// served at request time by api/sitemap.js; job and landing pages by
+// api/job.js and api/landing.js, which use dist/job-detail.html as their
+// template (its <head> region between the seo markers and its <main> are
+// replaced per request).
 //
 // Runs after `vite build` (client, -> dist/) and
 // `vite build --ssr src/entry-server.tsx --outDir .ssr-build`. See vercel.json
@@ -64,6 +70,8 @@ async function loadCompanies() {
 }
 
 const HEAD_RE = /<!-- seo:start[\s\S]*?<!-- seo:end -->/;
+// The functions' template must keep the region markers and a single <main>.
+const MAIN_RE = /<main\b[^>]*>[\s\S]*<\/main>/;
 for (const marker of [HEAD_RE, '<!--app-html-->', '<!--app-noscript-->']) {
   const found = typeof marker === 'string' ? template.includes(marker) : marker.test(template);
   if (!found) throw new Error(`prerender: dist/index.html is missing the ${marker} marker`);
@@ -131,13 +139,19 @@ for (const company of validCompanies) {
 //    vercel.json rewrites) and the 404 page (unknown URLs; the SPA still
 //    boots there and renders its fallback route).
 write('job-detail.html', page({ meta: ssr.SHELL_META, url: '/jobs/_' }));
+{
+  const shell = readFileSync(join(distDir, 'job-detail.html'), 'utf8');
+  if (!HEAD_RE.test(shell) || (shell.match(/<main\b/g) || []).length !== 1 || !MAIN_RE.test(shell)) {
+    throw new Error('prerender: job-detail.html must contain the seo markers and exactly one <main>');
+  }
+}
 write('company-detail.html', page({ meta: ssr.SHELL_META, url: '/companies/_' }));
 write('404.html', page({ meta: ssr.NOT_FOUND_META, url: '/404' }));
 
 // 4. Home last (it overwrites the template).
 write('index.html', page({ meta: ssr.getStaticRouteMeta('/'), url: '/' }));
 
-// 5. sitemap.xml: indexable static pages + company pages that currently
+// 5. sitemap-pages.xml: indexable static pages + company pages that currently
 //    have open roles (empty ones still get a page, just aren't advertised).
 //    Job pages change daily and are discovered through links on these pages.
 const sitemapCompanies = validCompanies.filter((c) => !openRoles || (openRoles.get(c.id) ?? 0) > 0);
@@ -147,11 +161,11 @@ const sitemap =
   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
   urls.map((p) => `  <url><loc>${esc(ssr.SITE_URL + (p === '/' ? '/' : p))}</loc></url>`).join('\n') +
   '\n</urlset>\n';
-write('sitemap.xml', sitemap);
+write('sitemap-pages.xml', sitemap);
 
 if (existsSync(ssrDir)) rmSync(ssrDir, { recursive: true, force: true });
 
 console.log(
   `prerender: wrote ${written.length} files (${ssr.STATIC_ROUTE_PATHS.length} static routes, ` +
-    `${validCompanies.length} company pages, shells, 404.html, sitemap.xml with ${urls.length} URLs)`
+    `${validCompanies.length} company pages, shells, 404.html, sitemap-pages.xml with ${urls.length} URLs)`
 );

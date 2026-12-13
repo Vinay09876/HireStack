@@ -8,3 +8,7 @@ coverage/
 .env*
 !.env.example
 .claude/
+
+# Google Indexing API notifier state (kept in the Actions cache)
+.indexing-state.json
+.indexing-state.json.tmp

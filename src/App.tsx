@@ -18,6 +18,7 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { JobAlertsPage } from './pages/JobAlertsPage';
+import { LandingPage } from './pages/LandingPage';
 
 export default function App() {
   return (
@@ -50,6 +51,8 @@ export function AppLayout() {
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/jobs/in/:slug" element={<LandingPage kind="city" />} />
+            <Route path="/jobs/role/:slug" element={<LandingPage kind="role" />} />
             <Route path="/jobs/:id" element={<JobDetailPage />} />
             <Route path="/companies" element={<CompaniesPage />} />
             <Route path="/companies/:id" element={<CompanyDetailPage />} />

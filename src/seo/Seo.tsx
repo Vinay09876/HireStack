@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { applyHeadMeta } from './head';
 import { SHELL_META, getStaticRouteMeta, isDynamicRoute, type PageMeta } from './meta';
+import { markNavigated } from './initialData';
 
 /**
  * Keeps <head> in sync with the current route on client-side navigation.
@@ -17,6 +18,7 @@ export function RouteSeo(): null {
   useEffect(() => {
     const first = isFirstRun.current;
     isFirstRun.current = false;
+    if (!first) markNavigated();
     if (isDynamicRoute(pathname)) {
       if (!first) applyHeadMeta(SHELL_META);
       return;

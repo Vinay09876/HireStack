@@ -18,6 +18,7 @@ import { fetchJobsByCompany } from '../lib/jobsApi';
 import { Job } from '../types';
 import { usePageMeta } from '../seo/Seo';
 import { COMPANY_NOT_FOUND_META, companyMeta } from '../seo/meta';
+import { ShareButtons } from '../components/ShareButtons';
 
 export const CompanyDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -168,7 +169,12 @@ export const CompanyDetailPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <ShareButtons
+                path={`/companies/${encodeURIComponent(company.id)}`}
+                text={`${company.name} tech jobs in India`}
+                campaign="company"
+              />
               <a
                 href={company.websiteUrl}
                 target="_blank"

@@ -8,7 +8,8 @@
     "build": "vite build && vite build --ssr src/entry-server.tsx --outDir .ssr-build && node scripts/prerender.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:indexing": "node --test scripts/scraper/google-indexing.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",

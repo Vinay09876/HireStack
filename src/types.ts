@@ -17,6 +17,8 @@ export interface Job {
   salaryRange?: string | null;
   applicationUrl: string;
   postedDate: string | null; // YYYY-MM-DD; null when the source doesn't provide one
+  /** When HireStack first listed the job (ISO timestamp). */
+  createdAt?: string;
   isActive: boolean;
   department?: string;
   isRemote?: boolean;

@@ -34,3 +34,35 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node index.mjs
+
+      # --- Google Indexing API (optional) -------------------------------------
+      # Tells Google about new/changed job pages (URL_UPDATED) and removed ones
+      # (URL_DELETED), at most 200 requests per day. Does nothing until the
+      # GOOGLE_INDEXING_SA_KEY secret is added. What was already sent is kept in
+      # a small state file carried between runs by the Actions cache, so no URL
+      # is sent twice. A failure here never fails the scrape.
+      - name: Restore indexing state
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v4
+        with:
+          path: scripts/scraper/.indexing-state.json
+          key: google-indexing-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: google-indexing-state-
+
+      - name: Notify Google Indexing API
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: scripts/scraper
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GOOGLE_INDEXING_SA_KEY: ${{ secrets.GOOGLE_INDEXING_SA_KEY }}
+          SITE_URL: https://hirestack.vinaycode.com
+        run: node google-indexing.mjs
+
+      - name: Save indexing state
+        if: ${{ !cancelled() && hashFiles('scripts/scraper/.indexing-state.json') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: scripts/scraper/.indexing-state.json
+          key: google-indexing-state-${{ github.run_id }}-${{ github.run_attempt }}

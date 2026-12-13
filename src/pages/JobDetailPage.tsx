@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   ExternalLink,
   ShieldCheck,
-  Share2,
   Sparkles,
   ArrowUpRight,
 } from 'lucide-react';
@@ -24,6 +23,8 @@ import { fetchJobById, fetchJobsByCompany, fetchSimilarJobs } from '../lib/jobsA
 import { Job } from '../types';
 import { usePageMeta } from '../seo/Seo';
 import { JOB_NOT_FOUND_META, jobMeta } from '../seo/meta';
+import { getInitialData } from '../seo/initialData';
+import { ShareButtons } from '../components/ShareButtons';
 
 // Max other roles listed in the sidebar (the total is still shown).
 const OTHER_ROLES_LIMIT = 50;
@@ -33,8 +34,11 @@ export const JobDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { getCompanyById } = useJob();
 
-  const [job, setJob] = useState<Job | null>(null);
-  const [loading, setLoading] = useState(true);
+  // The job embedded in the HTML by the server (api/job.js), if this is the
+  // page the browser loaded: rendered straight away instead of a loading state.
+  const preloaded = getInitialData<{ job: Job | null }>('job', `/jobs/${id}`);
+  const [job, setJob] = useState<Job | null>(preloaded ? preloaded.job : null);
+  const [loading, setLoading] = useState(!preloaded);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const retryLoad = () => setReloadToken((t) => t + 1);
@@ -47,16 +51,19 @@ export const JobDetailPage: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    const embedded = getInitialData<{ job: Job | null }>('job', `/jobs/${id}`);
+    if (!embedded) {
+      setLoading(true);
+      setJob(null);
+    }
     setLoadError(null);
-    setJob(null);
     setOtherCompanyRoles([]);
     setOtherCompanyRolesTotal(0);
     setSimilarJobs([]);
 
     (async () => {
       try {
-        const found = await fetchJobById(id || '');
+        const found = embedded ? embedded.job : await fetchJobById(id || '');
         if (cancelled) return;
         setJob(found);
         setLoading(false);
@@ -144,13 +151,6 @@ export const JobDetailPage: React.FC = () => {
 
   const company = getCompanyById(job.companyId);
 
-  const handleShare = () => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href);
-      alert('Link copied to clipboard!');
-    }
-  };
-
   return (
     <div className="min-h-screen bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-8 transition-colors">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -184,7 +184,9 @@ export const JobDetailPage: React.FC = () => {
                   <span className="text-slate-300 dark:text-slate-700">•</span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
                     <Clock className="w-3 h-3" />
-                    {formatPostedDate(job.postedDate)}
+                    {job.postedDate || !job.createdAt
+                      ? formatPostedDate(job.postedDate)
+                      : formatPostedDate(job.createdAt).replace('Posted', 'Listed on HireStack')}
                   </span>
                   <span className="text-slate-300 dark:text-slate-700">•</span>
                   <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
@@ -228,17 +230,15 @@ export const JobDetailPage: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center gap-3 text-[11px] text-slate-400 dark:text-slate-500 justify-center">
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 dark:text-slate-500 justify-center">
                 <span className="flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3 text-emerald-500" /> Verified official portal
                 </span>
-                <button
-                  type="button"
-                  onClick={handleShare}
-                  className="hover:text-indigo-600 dark:hover:text-indigo-400 flex items-center gap-1 transition-colors"
-                >
-                  <Share2 className="w-3 h-3" /> Share
-                </button>
+                <ShareButtons
+                  path={`/jobs/${encodeURIComponent(job.id)}`}
+                  text={`${job.title} at ${job.companyName} (${job.location})`}
+                  campaign="job"
+                />
               </div>
             </div>
           </div>
