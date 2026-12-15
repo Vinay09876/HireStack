@@ -18,6 +18,7 @@ import {
   serializeJsonLd,
   truncate,
 } from '../../shared/seo.mjs';
+import { companyMeta as sharedCompanyMeta } from '../../shared/company-insights.mjs';
 
 export { SITE_URL, SITE_NAME, absoluteUrl, escapeHtml, serializeJsonLd, truncate };
 
@@ -163,22 +164,15 @@ export function getStaticRouteMeta(pathname: string): PageMeta {
 
 // ---- Companies ------------------------------------------------------------
 
-export function companyMeta(company: CompanySeoInfo): PageMeta {
-  const path = `/companies/${encodeURIComponent(company.id)}`;
-  const lead = `Browse open tech jobs at ${company.name} in India, collected from ${company.name}'s official careers site.`;
-  return {
-    title: `${company.name} Jobs in India: Open Tech Roles | HireStack`,
-    description: truncate(company.about ? `${lead} ${company.about}` : lead),
-    path,
-    jsonLd: [
-      breadcrumbs([
-        { name: 'Home', path: '/' },
-        { name: 'Companies', path: '/companies' },
-        { name: company.name, path },
-      ]),
-    ],
-  };
-}
+/**
+ * Company page meta (shared with api/company.js). `insights` and the listed
+ * `jobs` add real numbers and an ItemList; without them it's the basic meta.
+ */
+export const companyMeta = (
+  company: CompanySeoInfo,
+  insights: unknown = null,
+  jobs: { id: string; title: string }[] = []
+): PageMeta => sharedCompanyMeta(company, insights, jobs) as PageMeta;
 
 export const COMPANY_NOT_FOUND_META: PageMeta = {
   ...NOT_FOUND_META,

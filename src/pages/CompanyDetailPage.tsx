@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -15,10 +15,23 @@ import { useJob } from '../context/JobContext';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { JobCard } from '../components/JobCard';
 import { fetchJobsByCompany } from '../lib/jobsApi';
-import { Job } from '../types';
+import { Company, Job } from '../types';
 import { usePageMeta } from '../seo/Seo';
 import { COMPANY_NOT_FOUND_META, companyMeta } from '../seo/meta';
 import { ShareButtons } from '../components/ShareButtons';
+import { getInitialData } from '../seo/initialData';
+import { CompanyInsightsView, companyInsights } from '../../shared/company-insights.mjs';
+
+/** What api/company.js embeds in the page. */
+interface CompanyData {
+  company: Company;
+  /** The newest jobs only; the rest are loaded after the first render. */
+  jobs: Job[];
+  total: number;
+  /** Computed from every job, so it's right before the full list arrives. */
+  insights: ReturnType<typeof companyInsights>;
+  now: string;
+}
 
 export const CompanyDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -31,25 +44,38 @@ export const CompanyDetailPage: React.FC = () => {
     retryLoad: retryCompanies,
   } = useJob();
 
-  const company = getCompanyById(id || '');
+  // The company and its jobs embedded in the HTML by the server
+  // (api/company.js), if this is the page the browser loaded: rendered
+  // straight away instead of a loading state.
+  const preloaded = getInitialData<CompanyData>('company', `/companies/${id}`);
+  const company = getCompanyById(id || '') ?? preloaded?.company;
 
   // This company's active jobs, newest first.
-  const [openJobs, setOpenJobs] = useState<Job[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(true);
+  const [openJobs, setOpenJobs] = useState<Job[]>(preloaded ? preloaded.jobs : []);
+  const [jobsLoading, setJobsLoading] = useState(!preloaded);
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [jobsReloadToken, setJobsReloadToken] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    setJobsLoading(true);
+    const embedded = getInitialData<CompanyData>('company', `/companies/${id}`);
     setJobsError(null);
-    setOpenJobs([]);
+    if (embedded) {
+      // Show the server's newest jobs now; fetch the full list quietly below.
+      setOpenJobs(embedded.jobs);
+      setJobsLoading(false);
+      if (embedded.jobs.length >= embedded.total) return;
+    } else {
+      setJobsLoading(true);
+      setOpenJobs([]);
+    }
     fetchJobsByCompany(id || '')
       .then((result) => {
         if (!cancelled) setOpenJobs(result.jobs);
       })
       .catch((err) => {
-        if (!cancelled) setJobsError(err instanceof Error ? err.message : 'Failed to load jobs.');
+        // With embedded jobs on screen, a failed background load isn't an error page.
+        if (!cancelled && !embedded) setJobsError(err instanceof Error ? err.message : 'Failed to load jobs.');
       })
       .finally(() => {
         if (!cancelled) setJobsLoading(false);
@@ -59,8 +85,19 @@ export const CompanyDetailPage: React.FC = () => {
     };
   }, [id, jobsReloadToken]);
 
-  const loading = companiesLoading || jobsLoading;
-  const loadError = companiesError || jobsError;
+  // With the server's embedded company there is nothing to wait for.
+  const loading = (companiesLoading && !company) || jobsLoading;
+  const loadError = (company ? null : companiesError) || jobsError;
+
+  // Until the full list replaces the server's partial one, use the server's
+  // insights (computed from every job).
+  const partial = !!preloaded && openJobs.length < preloaded.total;
+  const insights = useMemo(
+    () => (partial && preloaded ? preloaded.insights : companyInsights(openJobs)),
+    // preloaded is fixed for the page load; openJobs drives updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [openJobs, partial]
+  );
   const retryLoad = () => {
     if (companiesError) retryCompanies();
     if (jobsError) setJobsReloadToken((t) => t + 1);
@@ -73,7 +110,15 @@ export const CompanyDetailPage: React.FC = () => {
   // Head metadata. The company profile comes from the companies list, so it
   // is usable before this company's jobs finish loading. Left untouched while
   // the list is loading (the prerendered HTML already has it).
-  usePageMeta(company ? companyMeta(company) : companiesLoading || companiesError ? null : COMPANY_NOT_FOUND_META);
+  usePageMeta(
+    company
+      ? jobsLoading
+        ? companyMeta(company)
+        : companyMeta(company, insights, openJobs.slice(0, 30))
+      : companiesLoading || companiesError
+        ? null
+        : COMPANY_NOT_FOUND_META
+  );
 
   if (loadError) {
     return (
@@ -198,6 +243,9 @@ export const CompanyDetailPage: React.FC = () => {
           </div>
         </div>
 
+        {/* HIRING SUMMARY + FAQ (same component the server renders) */}
+        <CompanyInsightsView name={company.name} insights={insights} />
+
         {/* OPEN JOBS LIST SECTION */}
         <div className="mb-12">
           <div className="flex items-center justify-between mb-6">
@@ -206,7 +254,7 @@ export const CompanyDetailPage: React.FC = () => {
                 <Briefcase className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                 <span>Open Positions at {company.name}</span>
                 <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
-                  {openJobs.length} {openJobs.length === 1 ? 'role' : 'roles'}
+                  {insights.total.toLocaleString('en-IN')} {insights.total === 1 ? 'role' : 'roles'}
                 </span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">

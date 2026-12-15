@@ -81,6 +81,27 @@ export async function fetchCompanies(opts) {
   return data;
 }
 
+/** Company ids are URL path segments: same rule as scripts/prerender.mjs. */
+export const isValidCompanyId = (id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,80}$/i.test(id);
+
+/** One company in the browser app's Company shape (src/types.ts), or null. */
+export async function fetchCompany(id, opts) {
+  const rows = await rest(`companies?select=*&id=eq.${encodeURIComponent(id)}&limit=1`, opts);
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    id: r.id,
+    name: r.name,
+    logoUrl: r.logo_url,
+    about: r.about,
+    websiteUrl: r.website_url,
+    headquarters: r.headquarters,
+    founded: r.founded,
+    employees: r.employees,
+    bannerGradient: r.banner_gradient,
+  };
+}
+
 let snapshotCache = null;
 /**
  * Every active job (light columns), newest first in the app's "recent"

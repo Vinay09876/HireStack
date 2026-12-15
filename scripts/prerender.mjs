@@ -13,7 +13,7 @@
 // `vite build --ssr src/entry-server.tsx --outDir .ssr-build`. See vercel.json
 // for how these files are served.
 //
-// Company pages: the companies the site actually shows are read from the
+// Companies (for the /companies noscript links and sitemap-pages.xml): the companies the site actually shows are read from the
 // public, read-only `companies` table and `company_job_counts` view (the same
 // anonymous queries every visitor's browser makes). If that fails (no network,
 // no env), it falls back to scripts/scraper/companies.json, which the scraper
@@ -121,19 +121,10 @@ for (const path of ssr.STATIC_ROUTE_PATHS) {
   if (path !== '/') write(fileFor(path), page({ meta, url: path, noscript }));
 }
 
-// 2. One page per company.
-for (const company of validCompanies) {
-  const path = `/companies/${company.id}`;
-  const careers = /^https?:\/\//.test(company.websiteUrl || '')
-    ? `<p><a href="${esc(company.websiteUrl)}" rel="noopener">${esc(company.name)} official careers site</a></p>`
-    : '';
-  const noscript =
-    `<h1>${esc(company.name)} jobs in India</h1>` +
-    (company.about ? `<p>${esc(company.about)}</p>` : '') +
-    careers +
-    `<p><a href="/companies">All companies</a> · <a href="/jobs">All jobs</a></p>`;
-  write(fileFor(path), page({ meta: ssr.companyMeta(company), url: path, noscript }));
-}
+// 2. Company pages are rendered per request by api/company.js (live job
+//    counts and insights), so no static file is written for them here: a
+//    file at /companies/<id>/index.html would take priority over the rewrite.
+//    company-detail.html (below) stays as the shell for the SPA fallback.
 
 // 3. Shells for data-driven URLs without their own file (served via
 //    vercel.json rewrites) and the 404 page (unknown URLs; the SPA still
@@ -167,5 +158,5 @@ if (existsSync(ssrDir)) rmSync(ssrDir, { recursive: true, force: true });
 
 console.log(
   `prerender: wrote ${written.length} files (${ssr.STATIC_ROUTE_PATHS.length} static routes, ` +
-    `${validCompanies.length} company pages, shells, 404.html, sitemap-pages.xml with ${urls.length} URLs)`
+    `shells, 404.html, sitemap-pages.xml with ${urls.length} URLs incl. ${sitemapCompanies.length} company pages)`
 );

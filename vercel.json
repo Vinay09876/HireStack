@@ -15,7 +15,7 @@
     { "source": "/jobs/in/:slug", "destination": "/api/landing?kind=city&slug=:slug" },
     { "source": "/jobs/role/:slug", "destination": "/api/landing?kind=role&slug=:slug" },
     { "source": "/jobs/:id", "destination": "/api/job?id=:id" },
-    { "source": "/companies/:id", "destination": "/company-detail.html" }
+    { "source": "/companies/:id", "destination": "/api/company?id=:id" }
   ],
   "headers": [
     {
